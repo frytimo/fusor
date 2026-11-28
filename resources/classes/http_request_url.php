@@ -42,7 +42,13 @@ class http_request_url {
 	 * @return static
 	 */
 	public static function from_request(): static {
-		$url = new static((string) ($_SERVER['REQUEST_URI'] ?? $_SERVER['SCRIPT_NAME'] ?? '/'));
+		$request_uri = (string) ($_SERVER['REQUEST_URI'] ?? $_SERVER['SCRIPT_NAME'] ?? '/');
+		// A leading "//" would otherwise be parsed as a network-path reference with a host.
+		if (str_starts_with($request_uri, '//')) {
+			$request_uri = '/' . ltrim($request_uri, '/');
+		}
+
+		$url = new static($request_uri);
 		$url->load_post(is_array($_POST ?? null) ? $_POST : []);
 		$url->load_input();
 		$url->load_request(is_array($_REQUEST ?? null) ? $_REQUEST : []);
@@ -82,19 +88,32 @@ class http_request_url {
 			return '';
 		}
 
-		$parsed_path = parse_url($path, PHP_URL_PATH);
-		if (is_string($parsed_path) && $parsed_path !== '') {
-			$path = $parsed_path;
+		if (str_starts_with($path, '/')) {
+			// parse_url() would treat a leading "//" as a host, so strip query/fragment directly.
+			$path = preg_replace('/[?#].*$/s', '', $path) ?? $path;
+		} else {
+			$parsed_path = parse_url($path, PHP_URL_PATH);
+			if (is_string($parsed_path) && $parsed_path !== '') {
+				$path = $parsed_path;
+			}
 		}
 
-		$path = '/' . ltrim($path, '/');
-		$path = preg_replace('#/+#', '/', $path) ?? $path;
+		// Collapse duplicate slashes, drop the trailing slash, and resolve dot segments.
+		$segments = [];
+		foreach (explode('/', $path) as $segment) {
+			if ($segment === '' || $segment === '.') {
+				continue;
+			}
 
-		if ($path !== '/' && str_ends_with($path, '/')) {
-			$path = rtrim($path, '/');
+			if ($segment === '..') {
+				array_pop($segments);
+				continue;
+			}
+
+			$segments[] = $segment;
 		}
 
-		return $path;
+		return '/' . implode('/', $segments);
 	}
 
 	/**

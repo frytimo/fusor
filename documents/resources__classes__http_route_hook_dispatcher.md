@@ -11,7 +11,7 @@
 ## Functions and Methods
 - dispatch_request_hooks — Main entry point. Dispatches before/after HTTP hooks for GET and POST requests.
 - resolve_request_fingerprint — (private) Creates a unique fingerprint per request to prevent duplicate dispatch.
-- resolve_request_path — (private) Extracts and normalizes the request path from server globals.
+- resolve_request_path — (private) Returns the canonical executed script path from `SCRIPT_NAME`; hooks never match on the raw `REQUEST_URI`.
 - normalize_path — (private) Delegates to http_request_url::normalize_path.
 
 ## Bootstrap

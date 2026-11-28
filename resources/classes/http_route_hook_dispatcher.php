@@ -30,7 +30,7 @@ class http_route_hook_dispatcher {
 		}
 
 		$request_url = http_request_url::from_request();
-		$request_path = $request_url->get_path();
+		$request_path = self::resolve_request_path();
 		if ($request_path === '') {
 			return 0;
 		}
@@ -143,19 +143,21 @@ class http_route_hook_dispatcher {
 	}
 
 	/**
-	 * Resolve request path.
+	 * Resolve the canonical path of the script the web server executed.
+	 *
+	 * Route hooks must match the script that actually runs. The raw REQUEST_URI
+	 * can be spelled many ways (percent-encoding, dot segments, repeated slashes)
+	 * that the web server resolves to the same script, so matching on it allows
+	 * path-specific hooks to be bypassed. SCRIPT_NAME is already decoded and
+	 * resolved by the web server.
 	 * @return string
 	 */
 	private static function resolve_request_path(): string {
-		$request_uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
-		if ($request_uri !== '') {
-			$parsed = parse_url($request_uri, PHP_URL_PATH);
-			if (is_string($parsed)) {
-				return self::normalize_path($parsed);
-			}
+		$script_name = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
+		if ($script_name === '' || preg_match('/[\x00-\x1F\x7F]/', $script_name) === 1) {
+			return '';
 		}
 
-		$script_name = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
 		return self::normalize_path($script_name);
 	}
 

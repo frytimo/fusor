@@ -300,10 +300,11 @@ Examples:
 
 Path matching notes:
 
-- Request matching uses the URL path from `REQUEST_URI` (query string is ignored)
-- Paths are normalized to remove duplicate slashes and trailing slash (except `/`)
-- `/core/dashboard/?key=true` normalizes to `/core/dashboard`
-- `/core/dashboard/index.php?key=1t4e39i` normalizes to `/core/dashboard/index.php`
+- Request matching uses the canonical script path from `SCRIPT_NAME` (the script the web server actually executed), not the raw `REQUEST_URI`, so encoded or dot-segment spellings of a URL cannot skip a hook
+- Paths are normalized to remove duplicate slashes, dot segments (`.`/`..`), and the trailing slash (except `/`)
+- `/core/dashboard/?key=true` executes and matches as `/core/dashboard/index.php`
+- `/core/dashboard/index.php?key=1t4e39i` matches as `/core/dashboard/index.php`
+- Hook paths should name the executed `.php` script (or use a wildcard); route hooks are not a substitute for `check_auth.php` and permission checks in the page itself
 
 Directory wildcard toggle:
 

@@ -120,6 +120,9 @@ class example_02_http_get_hook {
 	 *
 	 * This shows how to use a 'before' hook for access control.
 	 * The request is blocked before the page has a chance to run.
+	 * The path is matched against the executed script (SCRIPT_NAME), so
+	 * alternate URL spellings resolve to the same hook. Keep the page's own
+	 * check_auth.php and permission checks as the primary access control.
 	 */
 	#[http_get(path: '/app/event_guard/event_guard.php', stage: 'before', priority: 999)]
 	public static function restrict_event_guard(fusor_event $event): void {
