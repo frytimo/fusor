@@ -12,11 +12,21 @@ class fusor_activated {
 			return;
 		}
 
-		$marker = '<div id="fusor_active_marker" style="position: fixed; left: 50%; bottom: 4px; z-index: 2147483647; transform: translateX(-50%); font-size: 11px; font-family: arial; line-height: 14px; color: rgba(0,0,0,0.35); pointer-events: none;">Fusor active</div>';
-		$body_end = strripos($html, '</body>');
-		$html = $body_end === false
-			? $html . $marker
-			: substr_replace($html, $marker, $body_end, 0);
+		$marker = '<div id="fusor_active_marker" class="footer" style="display: block; text-align: center; font-size: 11px; line-height: 14px; margin-top: 2px;">Fusor active</div>';
+
+		// Place the marker on its own line below the theme copyright inside #footer or #footer_login.
+		$count = 0;
+		$replaced = preg_replace('/(<div\s+id\s*=\s*["\']footer(?:_login)?["\'][^>]*>.*?)(<\/div>)/is', '$1' . $marker . '$2', $html, 1, $count);
+		if ($replaced !== null) {
+			$html = $replaced;
+		}
+
+		if ($replaced === null || $count === 0) {
+			$body_end = strripos($html, '</body>');
+			$html = $body_end === false
+				? $html . $marker
+				: substr_replace($html, $marker, $body_end, 0);
+		}
 		$data['html'] = $html;
 		$event->data = $data;
 	}
