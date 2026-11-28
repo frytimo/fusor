@@ -12,7 +12,7 @@ class fusor_activated {
 			return;
 		}
 
-		$marker = '<div style="font-size: 11px; font-family: arial; line-height: 14px; color: rgba(0,0,0,0.1);">Fusor active</div>';
+		$marker = '<div id="fusor_active_marker" style="position: fixed; left: 50%; bottom: 4px; z-index: 2147483647; transform: translateX(-50%); font-size: 11px; font-family: arial; line-height: 14px; color: rgba(0,0,0,0.35); pointer-events: none;">Fusor active</div>';
 		$body_end = strripos($html, '</body>');
 		$html = $body_end === false
 			? $html . $marker

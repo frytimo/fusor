@@ -17,6 +17,7 @@ function fusor_resolve_dir(): string {
 		dirname($script_dir),
 		getcwd() . '/app/fusor',
 		getcwd() . '/vendor/frytimo/fusor',
+		'/var/www/fusor',
 		'/var/www/fusionpbx/app/fusor',
 	];
 

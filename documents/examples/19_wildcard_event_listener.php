@@ -15,7 +15,6 @@
  * EXAMPLES:
  *   'before_render_*'           — matches all before_render events
  *   'after_render_bridge*'      — matches after_render_bridge_edit, after_render_bridges
- *   'sofia::*'                  — matches all FreeSWITCH sofia events
  *   'before_http_get:*'         — matches all GET hooks  (internal event name)
  *   '/*'                        — matches one level of path events
  *   '/**\/*'                    — matches any depth (double-star support)
@@ -76,19 +75,6 @@ class example_19_wildcard_event_listener {
 
 		openlog('FusionPBX', LOG_NDELAY | LOG_PID, LOG_USER);
 		syslog(LOG_DEBUG, '[example_19] After render wildcard: ' . ($event->name ?? 'unknown'));
-		closelog();
-	}
-
-	/**
-	 * Match all sofia (FreeSWITCH SIP) events.
-	 *
-	 * Catches: sofia::register_attempt, sofia::register_failure,
-	 * sofia::unregister, sofia::pre_register, etc.
-	 */
-	#[on(event_name: 'sofia::*', priority: -10)]
-	public static function all_sofia_events(fusor_event $event): void {
-		openlog('FusionPBX', LOG_NDELAY | LOG_PID, LOG_USER);
-		syslog(LOG_DEBUG, '[example_19] Sofia event: ' . ($event->name ?? 'unknown'));
 		closelog();
 	}
 

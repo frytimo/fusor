@@ -22,7 +22,7 @@ it automatically — no registration code required.
 
 | File | Attribute(s) | Description |
 |------|-------------|-------------|
-| [01_on_event_listener.php](01_on_event_listener.php) | `#[on]` | Listen to named events (page render, FreeSWITCH events) |
+| [01_on_event_listener.php](01_on_event_listener.php) | `#[on]` | Listen to named events (page render, application events) |
 | [02_http_get_hook.php](02_http_get_hook.php) | `#[http_get]` | Hook GET requests to any URL path |
 | [03_http_post_hook.php](03_http_post_hook.php) | `#[http_post]` | Hook POST requests to any URL path |
 | [04_on_method_enter.php](04_on_method_enter.php) | `#[on_method_enter]` | Run code before a method executes (uopz) |
@@ -38,7 +38,6 @@ it automatically — no registration code required.
 | [15_bridges_copy_hook.php](15_bridges_copy_hook.php) | `#[on_method_enter]`, `#[on_method_exit]` | Hook bridges copy/delete/toggle operations |
 | [16_custom_sort_method.php](16_custom_sort_method.php) | `#[runtime_function]` | Provide a custom sort function at runtime |
 | [17_multi_hook_class.php](17_multi_hook_class.php) | Multiple attributes | Single class with many hooks across FusionPBX |
-| [18_freeswitch_events.php](18_freeswitch_events.php) | `#[on]` | Listen to FreeSWITCH event socket events |
 | [19_wildcard_event_listener.php](19_wildcard_event_listener.php) | `#[on]` | Wildcard and glob patterns for event matching |
 | [20_dashboard_widget_hooks.php](20_dashboard_widget_hooks.php) | `#[http_get]` | Modify dashboard page output |
 

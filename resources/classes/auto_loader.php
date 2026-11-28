@@ -374,20 +374,9 @@ class auto_loader {
 	 * @return void
 	 */
 	public function reload_classes(bool $include_attributes = true): void {
-		// set project path using magic dir constant
-		$project_path = defined('PROJECT_ROOT_DIR') ? PROJECT_ROOT_DIR : dirname(__DIR__, 4);
-		$scan_paths   = $_ENV['scan_path'] ?? [];
-
-		if (empty($scan_paths) || !is_array($scan_paths)) {
-			$this->error("No scan paths defined for auto_loader. Check the environment settings.");
-
+		$files = $this->get_scan_files();
+		if ($files === null) {
 			return;
-		}
-
-		// get all php files for each path
-		$files = [];
-		foreach ($scan_paths as $path) {
-			$files = array_merge($files, glob($project_path . $path));
 		}
 
 		// reset the current array
@@ -676,6 +665,10 @@ class auto_loader {
 	 */
 	public function update(): void {
 		self::clear_cache();
+		$this->classes     = [];
+		$this->interfaces  = [];
+		$this->inheritance = [];
+		$this->traits      = [];
 		$this->reload_classes();
 		$this->rebuild_traits_from_classes();
 		$this->update_cache();
@@ -705,18 +698,9 @@ class auto_loader {
 	 * @return void
 	 */
 	public function rebuild_attributes_cache(bool $methods_only = false): void {
-		$project_path = defined('PROJECT_ROOT_DIR') ? PROJECT_ROOT_DIR : dirname(__DIR__, 4);
-		$scan_paths   = $_ENV['scan_path'] ?? [];
-
-		if (empty($scan_paths) || !is_array($scan_paths)) {
-			$this->error("No scan paths defined for auto_loader. Check the environment settings.");
-
+		$files = $this->get_scan_files();
+		if ($files === null) {
 			return;
-		}
-
-		$files = [];
-		foreach ($scan_paths as $path) {
-			$files = array_merge($files, glob($project_path . $path));
 		}
 
 		if ($methods_only) {
@@ -725,11 +709,48 @@ class auto_loader {
 			$this->attributes = $this->default_attribute_map();
 		}
 
-		foreach (array_unique($files) as $file) {
+		foreach ($files as $file) {
 			$this->parse_attribute_file($file);
 		}
 
 		$this->update_cache();
+	}
+
+	/**
+	 * Returns the PHP files to scan from the configured project paths and Fusor's own resources.
+	 *
+	 * Fusor's resources are always included so Fusor can be installed outside the project root.
+	 *
+	 * @return array|null Null when no project scan paths are configured.
+	 */
+	private function get_scan_files(): ?array {
+		$project_path = defined('PROJECT_ROOT_DIR') ? PROJECT_ROOT_DIR : dirname(__DIR__, 4);
+		$scan_paths   = $_ENV['scan_path'] ?? [];
+
+		if (empty($scan_paths) || !is_array($scan_paths)) {
+			$this->error("No scan paths defined for auto_loader. Check the environment settings.");
+
+			return null;
+		}
+
+		$patterns = [];
+		foreach ($scan_paths as $path) {
+			$patterns[] = $project_path . $path;
+		}
+
+		$fusor_dir = defined('FUSOR_DIR') ? FUSOR_DIR : dirname(__DIR__, 2);
+		foreach (['interfaces/*.php', 'traits/*.php', 'classes/*.php', 'classes/*/*.php', 'attributes/*.php'] as $path) {
+			$patterns[] = $fusor_dir . '/resources/' . $path;
+		}
+
+		$files = [];
+		foreach ($patterns as $pattern) {
+			foreach (glob($pattern) ?: [] as $file) {
+				$files[realpath($file) ?: $file] ??= $file;
+			}
+		}
+
+		return array_values($files);
 	}
 
 	/**

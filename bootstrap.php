@@ -58,15 +58,33 @@ function fusor_bootstrap_project_root_override(): string {
 	return rtrim($normalized, '/');
 }
 
+function fusor_bootstrap_default_project_root(): string {
+	if (FUSOR_INSTALLATION_CONTEXT === 'vendor') {
+		return dirname(FUSOR_DIR, 3);
+	}
+
+	// Legacy layout: <project>/app/fusor
+	$app_project_root = dirname(FUSOR_DIR, 2);
+	if (is_file($app_project_root . '/resources/require.php')) {
+		return $app_project_root;
+	}
+
+	// Standalone layout outside the web root: /var/www/fusor beside /var/www/fusionpbx
+	$sibling_project_root = dirname(FUSOR_DIR) . '/fusionpbx';
+	if (is_file($sibling_project_root . '/resources/require.php')) {
+		return $sibling_project_root;
+	}
+
+	return $app_project_root;
+}
+
 // Declare PROJECT_ROOT_DIR using the detected installation layout or an explicit override.
 if (!defined('PROJECT_ROOT_DIR')) {
 	$project_root_override = fusor_bootstrap_project_root_override();
 	if ($project_root_override !== '') {
 		define('PROJECT_ROOT_DIR', rtrim($project_root_override, '/'));
-	} else if (FUSOR_INSTALLATION_CONTEXT === 'vendor') {
-		define('PROJECT_ROOT_DIR', dirname(FUSOR_DIR, 3));
 	} else {
-		define('PROJECT_ROOT_DIR', dirname(FUSOR_DIR, 2));
+		define('PROJECT_ROOT_DIR', fusor_bootstrap_default_project_root());
 	}
 }
 
@@ -74,7 +92,11 @@ if (!defined('PROJECT_ROOT_DIR')) {
 $fusor_bootstrap_files = glob(FUSOR_DIR . '/resources/bootstrap/*.php') ?: [];
 sort($fusor_bootstrap_files);
 
-$project_bootstrap_files = glob(PROJECT_ROOT_DIR . '/*/*/resources/bootstrap/*.php') ?: [];
+// Fusor's own bootstrap files are loaded above, so skip any Fusor copy found under the project
+// (including a leftover app/fusor after moving Fusor out of the web root).
+$project_bootstrap_files = array_filter(glob(PROJECT_ROOT_DIR . '/*/*/resources/bootstrap/*.php') ?: [], static function (string $filename): bool {
+	return !is_file(dirname($filename, 3) . '/resources/classes/fusor_dispatcher.php');
+});
 
 $files = array_merge($fusor_bootstrap_files, $project_bootstrap_files);
 $files = array_values(array_unique($files));

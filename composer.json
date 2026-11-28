@@ -4,7 +4,6 @@
     "type": "library",
     "require": {
         "php": ">=8.2",
-        "ninsuo/php-shared-memory": "^2.1",
         "league/uri": "^7"
     },
     "license": "MIT",

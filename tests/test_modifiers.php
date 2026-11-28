@@ -1,0 +1,21 @@
+<?php
+
+require_once __DIR__ . '/fusor_test_bootstrap.php';
+
+global $autoload;
+
+// Force refresh to get new cache version
+\Frytimo\Fusor\resources\classes\fusor_discovery::discover_attributes($autoload, true);
+
+// Get methods with the current on attribute
+$methods = \Frytimo\Fusor\resources\classes\fusor_discovery::get_methods('frytimo\\fusor\\resources\\attributes\\on');
+
+echo "============ Methods with on attribute ============\n\n";
+foreach ($methods as $method) {
+	echo "Class: " . $method['class'] . "\n";
+	echo "Method: " . $method['method'] . "\n";
+	echo "Is Static: " . ($method['is_static'] ? 'yes' : 'no') . "\n";
+	echo "Visibility: " . ($method['visibility'] ?: '(default public)') . "\n";
+	echo "Arguments: " . json_encode($method['arguments']) . "\n";
+	echo "---\n\n";
+}

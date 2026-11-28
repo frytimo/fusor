@@ -179,6 +179,11 @@ class http_request_url {
 		$decoded = [];
 		parse_str($query, $decoded);
 		foreach ($decoded as $key => $value) {
+			// Client-supplied keys that are empty after trimming are ignored rather than fatal.
+			if (trim((string) $key) === '') {
+				continue;
+			}
+
 			$this->set_query_param((string) $key, $value);
 		}
 

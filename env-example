@@ -6,6 +6,9 @@
 ;  cp .env-example .env
 
 ; Project Root
+; The FusionPBX (or compatible project) directory Fusor hooks into.
+; Fusor's own resources are always scanned, so Fusor can live outside the
+; project, e.g. in /var/www/fusor. scan_path entries are relative to this root.
 PROJECT_ROOT=/var/www/fusionpbx
 
 ; Auto Loader Settings

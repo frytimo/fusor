@@ -28,7 +28,6 @@ and discovered automatically after PHP-FPM has been restarted.
 | [15_bridges_copy_hook.php](./examples/15_bridges_copy_hook.php) | `#[on_method_enter]`, `#[on_method_exit]` | Hook copy/delete/toggle on bridges |
 | [16_custom_sort_method.php](./examples/16_custom_sort_method.php) | `#[runtime_function]` | Custom sort functions at runtime |
 | [17_multi_hook_class.php](./examples/17_multi_hook_class.php) | Multiple | Single class with many hooks across FusionPBX |
-| [18_freeswitch_events.php](./examples/18_freeswitch_events.php) | `#[on]` | FreeSWITCH event socket listeners |
 | [19_wildcard_event_listener.php](./examples/19_wildcard_event_listener.php) | `#[on]` | Wildcard/glob event patterns |
 | [20_dashboard_widget_hooks.php](./examples/20_dashboard_widget_hooks.php) | `#[http_get]`, `#[on]` | Dashboard page modification |
 
@@ -55,22 +54,14 @@ and discovered automatically after PHP-FPM has been restarted.
 - [resources/bootstrap/140-http-route-hooks.php](./resources__bootstrap__140-http-route-hooks.md)
 - [resources/classes/auto_loader.php](./resources__classes__auto_loader.md)
 - [resources/classes/env_loader.php](./resources__classes__env_loader.md)
-- [resources/classes/events/dtmf_option_one.php](./resources__classes__events__dtmf_option_one.md)
-- [resources/classes/events/heartbeat.php](./resources__classes__events__heartbeat.md)
-- [resources/classes/events/register_attempt.php](./resources__classes__events__register_attempt.md)
 - [resources/classes/fusor_discovery.php](./resources__classes__fusor_discovery.md)
 - [resources/classes/fusor_dispatcher.php](./resources__classes__fusor_dispatcher.md)
 - [resources/classes/fusor_event.php](./resources__classes__fusor_event.md)
-- [resources/classes/fusor_event_service.php](./resources__classes__fusor_event_service.md)
-- [resources/classes/fusor_service.php](./resources__classes__fusor_service.md)
 - [resources/classes/fusor_uopz.php](./resources__classes__fusor_uopz.md)
 - [resources/classes/http_route_hook_dispatcher.php](./resources__classes__http_route_hook_dispatcher.md)
-- [resources/classes/message_queue.php](./resources__classes__message_queue.md)
 - [resources/classes/missed_call_webhook_listener.php](./resources__classes__missed_call_webhook_listener.md)
 - [resources/classes/uuid.php](./resources__classes__uuid.md)
-- [resources/interfaces/event_relay_listener.php](./resources__interfaces__event_relay_listener.md)
 - [resources/interfaces/switch_listener.php](./resources__interfaces__switch_listener.md)
-- [resources/service/fusor.php](./resources__service__fusor.md)
 
 ## Runtime hook examples
 

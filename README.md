@@ -2,11 +2,10 @@
 
 Fusor is an attribute-driven extension layer originally designed for FusionPBX but has grown to support just about any PHP project. It lets you register event listeners and HTTP lifecycle hooks without patching core files.
 
-It supports four main extension patterns:
+It supports three main extension patterns:
 
 - Render lifecycle hooks for web pages (for example, `before_render_login`)
 - HTTP lifecycle hooks via PHP attributes (`#[http_get]`, `#[http_post]`)
-- Switch event listeners handled by the Fusor service (`#[on(event_name: 'switch.*')]`)
 - Optional uopz-backed runtime auto-wiring for ~~constants~~, functions, methods, and runtime helper functions
 
 **This must not be used in a production environment as it is considered a security risk because it has not been penetration-tested.**
@@ -25,51 +24,90 @@ It supports four main extension patterns:
 - `fusor/resources/attributes/`: hook attributes (`on`, `http_get`, `http_post`, `on_method`, `on_method_enter`, `on_method_exit`, `on_method_before`, `on_method_after`, `method_around`, `method_replace`, ~~`override_constant`~~, `runtime_function`)
 - `fusor/resources/classes/`: dispatcher, discovery, and optional uopz internals
 - `fusor/resources/fusor`: Fusor CLI utility (cache refresh/version/help)
-- `fusor/resources/service/fusor.php`: service entrypoint for switch event processing
 - `fusor/env-example`: sample Fusor `.env` config
 
 ## Quick Start
 
-### Git Clone Method
+### Recommended layout: outside the web root
 
-1. Clone the Fusor repository
+Install Fusor beside FusionPBX in `/var/www/fusor`, not under `/var/www/fusionpbx/app`. Fusor has no HTTP entry points; it is loaded through `auto_prepend_file` and the CLI. Outside the FusionPBX document root, Nginx cannot serve Fusor's source, `.env` template, Composer manifests, or `vendor/` dependencies, so no Fusor-specific deny rules are needed.
+
+1. Clone the Fusor repository:
 
 ```bash
-cd /var/www/fusionpbx/app
+cd /var/www
 git clone https://github.com/frytimo/fusor.git fusor
 ```
-
-### Local app layout inside FusionPBX
 
 2. Install Fusor dependencies:
 
 ```bash
-cd /var/www/fusionpbx/app/fusor
+cd /var/www/fusor
 composer install
 ```
 
-3. Configure PHP-FPM to autoload Fusor:
+3. Configure Fusor:
+
+```bash
+cd /var/www/fusor
+cp env-example .env
+```
+
+Set `PROJECT_ROOT` in `.env` to your FusionPBX directory (default `/var/www/fusionpbx`). When it is not set, Fusor uses `/var/www/fusionpbx` automatically if it is a sibling of the Fusor directory. Fusor always scans its own `resources/` directory; `scan_path` entries are relative to `PROJECT_ROOT`.
+
+4. Configure PHP-FPM to autoload Fusor:
 
 ```bash
 PHP_VERSION=$(php -r "echo PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;");
 PHP_INI=/etc/php/$PHP_VERSION/fpm/php.ini
+FUSOR_BOOTSTRAP=/var/www/fusor/bootstrap.php
 
 # Enable opcache.preload
-sed -i 's#;opcache.preload=#opcache.preload=/var/www/fusionpbx/app/fusor/bootstrap.php#g' $PHP_INI
-sed -i 's#;opcache.preload_user=#opcache.preload_user=www-data#g' $PHP_INI
+sed -i -E "s~^[;[:space:]]*opcache\.preload[[:space:]]*=.*$~opcache.preload=${FUSOR_BOOTSTRAP}~" "${PHP_INI}"
+sed -i -E 's~^[;[:space:]]*opcache\.preload_user[[:space:]]*=.*$~opcache.preload_user=www-data~' "${PHP_INI}"
 
 # Enable auto_prepend_file
-sed -i -E 's~^[;[:space:]]*auto_prepend_file[[:space:]]*=.*$~auto_prepend_file = /var/www/fusionpbx/app/fusor/bootstrap.php~' "${PHP_INI}"
+sed -i -E "s~^[;[:space:]]*auto_prepend_file[[:space:]]*=.*$~auto_prepend_file = ${FUSOR_BOOTSTRAP}~" "${PHP_INI}"
+```
 
+5. Rebuild the auto-loader cache as the PHP-FPM user so cached class paths point to the new location, then restart PHP-FPM (the CLI cannot restart it when run as `www-data` and prints a warning):
+
+```bash
+sudo -u www-data /var/www/fusor/resources/fusor --update-cache
 sudo systemctl restart php$PHP_VERSION-fpm
 ```
 
-4. Configure Fusor:
+### Moving an existing install out of `app/fusor`
 
-```bash
-cd /var/www/fusionpbx/app/fusor
-cp env-example .env
+1. Move or clone the repository to `/var/www/fusor`, keeping its `.env` and `vendor/` (or run `composer install` again).
+2. Point `opcache.preload` and `auto_prepend_file` at `/var/www/fusor/bootstrap.php`, rebuild the cache, and restart PHP-FPM as shown above.
+3. Update any `/usr/local/bin/fusor` link to `/var/www/fusor`. Disable and remove any `fusor` systemd unit left from older versions; the Fusor service has been removed.
+4. Remove `/var/www/fusionpbx/app/fusor`. Fusor ignores another Fusor copy found under `PROJECT_ROOT` so a leftover copy is not loaded twice, but its files remain web-accessible unless removed or denied.
+
+### Legacy layout inside FusionPBX (`app/fusor`)
+
+Installs in `/var/www/fusionpbx/app/fusor` continue to work, using `/var/www/fusionpbx/app/fusor/bootstrap.php` in the PHP-FPM settings above. Because this places Fusor inside the web root, you must deny HTTP access in every Nginx server block serving FusionPBX. The `^~` modifier makes the rule take precedence over the `\.php$` handler:
+
+```nginx
+location = /app/fusor {
+    deny all;
+}
+location ^~ /app/fusor/ {
+    deny all;
+}
 ```
+
+### Protect Composer dependencies from web access
+
+Other apps and root-level Composer installs may also place a `vendor/` directory inside the web root. Configure Nginx to deny access to root-level and app-level Composer vendor directories in every server block serving FusionPBX. Place this rule before the PHP handler:
+
+```nginx
+location ~ ^/(?:app/[^/]+/)?vendor/ {
+    deny all;
+}
+```
+
+Fusor itself does not ship any Composer package with web-runnable demo scripts, but other apps and root-level Composer installs may still have them, so keep this rule in place.
 
 ### Root vendor installation via Composer
 
@@ -210,12 +248,12 @@ Keep this `false` in production. When enabled, messages are written via syslog a
 The source is prepared with PHPDoc comments so API docs can be regenerated quickly.
 
 1. Install phpDocumentor (or use your existing tooling).
-2. Run it from `app/fusor` with vendor/tests excluded.
+2. Run it from the Fusor directory with vendor/tests excluded.
 
 Example:
 
 ```bash
-cd /var/www/fusionpbx/app/fusor
+cd /var/www/fusor
 phpdoc -d . -t documents/api --ignore "vendor/*,tests/*,documents/*"
 ```
 
@@ -240,7 +278,7 @@ Fusor uses the enhanced FusionPBX `auto_loader` metadata to discover attributes 
 ### 2) Dispatch
 
 - `#[on(...)]` methods are registered with priority support (higher priority runs first).
-- Wildcards are supported using `fnmatch` semantics (for example, `switch.*`).
+- Wildcards are supported using `fnmatch` semantics (for example, `before_http_*`).
 - HTTP lifecycle hooks are dispatched once per request for `GET` and `POST`.
 - When uopz is installed, Fusor can also auto-wire function and method entry or exit hooks, constant overrides, and runtime helper functions.
 
@@ -262,7 +300,7 @@ The event payload contains `html` by reference for render hooks.
 
 ### `#[on(event_name: string, priority: int = 0)]`
 
-Use for generic events, including render hooks and switch-relayed events.
+Use for generic events, including render hooks and application-dispatched events.
 
 ```php
 use Frytimo\Fusor\resources\attributes\on;
@@ -541,25 +579,25 @@ Notes:
 - `stage: 'after'` runs in shutdown and is best for logging and output post-processing.
 - Keep heavy logic out of request hooks.
 
-## Fusor Service (Switch Event Relay)
+## Fusor CLI Utility
 
 Fusor CLI utility:
 
 ```bash
-/var/www/fusionpbx/app/fusor/resources/fusor --help
+/var/www/fusor/resources/fusor --help
 ```
 
 Install globally (optional, recommended via symlink):
 
 ```bash
-ln -sf /var/www/fusionpbx/app/fusor/resources/fusor /usr/local/bin/fusor
+ln -sf /var/www/fusor/resources/fusor /usr/local/bin/fusor
 chmod +x /usr/local/bin/fusor
 ```
 
 Copy-based install (alternative):
 
 ```bash
-cp /var/www/fusionpbx/app/fusor/resources/fusor /usr/local/bin/fusor
+cp /var/www/fusor/resources/fusor /usr/local/bin/fusor
 chmod +x /usr/local/bin/fusor
 ```
 
@@ -587,7 +625,7 @@ and rebuilds automatically if needed; otherwise, it performs a full refresh.
 
 ### Automatic cache expiry
 
-Set `cache_expire_time` in `app/fusor/.env` to enable time-based invalidation:
+Set `cache_expire_time` in the Fusor `.env` to enable time-based invalidation:
 
 ```ini
 ; Expire the cache after this many seconds. 0 = never expire automatically.
@@ -607,7 +645,7 @@ When `cache_expire_time > 0`:
 
 By default, the auto-loader writes its file cache (`autoloader_cache.php`) to `sys_get_temp_dir()/fusionpbx_cache`.
 
-To use a custom location, set `auto_loader_cache_path` in `app/fusor/.env`:
+To use a custom location, set `auto_loader_cache_path` in the Fusor `.env`:
 
 ```ini
 auto_loader_cache_path=/var/cache/fusionpbx
@@ -631,37 +669,19 @@ Check that the directory is writable by the PHP process user.
 Use `auto_loader_cache_path` to redirect the cache to a location the web server user can write to.
 
 
-If your FusionPBX root is not `/var/www/fusionpbx`, set `FUSOR_DIR` before running the global command:
+If Fusor is not installed in `/var/www/fusor` or `/var/www/fusionpbx/app/fusor`, set `FUSOR_DIR` before running the global command:
 
 ```bash
-export FUSOR_DIR=/path/to/fusionpbx/app/fusor
+export FUSOR_DIR=/path/to/fusor
 fusor --help
 ```
-
-Run manually:
-
-```bash
-php /var/www/fusionpbx/app/fusor/resources/service/fusor.php
-```
-
-Useful options:
-
-- `--switch-address=<ip>`
-- `--switch-port=<port>`
-- `--no-pcntl`
-- `--dump-maps`
-- `-m` or `--update-maps` (reload listener maps)
-
-Systemd unit template exists at:
-
-- `app/fusor/resources/service/debian-fusor.service`
 
 ## Uopz Runtime Notes
 
 - uopz support is optional and fail-open by design.
 - If the attribute is present but the extension is missing, disabled, or incomplete, Fusor skips the runtime wiring and writes an error to syslog.
 - This behavior is compatible with opcache and preload, and the bootstrap guards avoid fatal errors when request variables are not yet populated.
-- Additional examples are documented in [app/fusor/documents/UOPZ_EXAMPLES.md](app/fusor/documents/UOPZ_EXAMPLES.md).
+- Additional examples are documented in [documents/UOPZ_EXAMPLES.md](documents/UOPZ_EXAMPLES.md).
 - For local validation, run:
 
 ```bash
@@ -681,24 +701,18 @@ The current verified smoke output shows:
 - Confirm PHP version is 8.2+.
 - Confirm Fusor bootstrap is loaded.
 - Ensure class files are in scan paths or required via bootstrap.
-- Disable cache in `app/fusor/.env` while iterating.
+- Disable cache in the Fusor `.env` while iterating.
 - Restart php-fpm if opcache/preload keeps old class metadata.
 
 ### HTTP lifecycle hooks not firing in CLI tests
 
-- Set in `app/fusor/.env`:
+- Set in the Fusor `.env`:
 
 ```ini
 allow_cli=true
 ```
 
 Keep this `false` in production unless you intentionally need CLI route dispatch.
-
-### Service starts but no switch callbacks run
-
-- Verify listener map with `--dump-maps`.
-- Verify event names match exactly (or use wildcard such as `switch.*`).
-- Use `--update-maps` after adding new listeners.
 
 ## Practical Conventions
 
@@ -709,4 +723,4 @@ Keep this `false` in production unless you intentionally need CLI route dispatch
 
 ## Version
 
-Current Fusor service version constant: `1.0.0`
+Current Fusor version constant: `1.0.0`
