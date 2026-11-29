@@ -256,15 +256,7 @@ class http_request_url {
 	 * @return array
 	 */
 	public function get_query_array(bool $unsafe = false): array {
-		$slot = $unsafe ? self::UNSAFE : self::FILTERED;
-		$output = [];
-		foreach ($this->params as $key => $values) {
-			if (array_key_exists($slot, $values)) {
-				$output[$key] = $values[$slot];
-			}
-		}
-
-		return $output;
+		return self::select_params($this->params, $unsafe);
 	}
 
 	/**
@@ -355,13 +347,7 @@ class http_request_url {
 	 * @return mixed
 	 */
 	public function post(string $key, mixed $default = null, bool $unsafe = false): mixed {
-		$key = strtolower($key);
-		$slot = $unsafe ? self::UNSAFE : self::FILTERED;
-		if (isset($this->request_params[$key]) && $this->request_params[$key]['source'] === self::SOURCE_POST) {
-			return $this->request_params[$key][$slot] ?? $default;
-		}
-
-		return $default;
+		return $this->source_bucket($key, self::SOURCE_POST)[$unsafe ? self::UNSAFE : self::FILTERED] ?? $default;
 	}
 
 	/**
@@ -370,8 +356,7 @@ class http_request_url {
 	 * @return bool
 	 */
 	public function has_post(string $key): bool {
-		$key = strtolower($key);
-		return isset($this->request_params[$key]) && $this->request_params[$key]['source'] === self::SOURCE_POST;
+		return $this->source_bucket($key, self::SOURCE_POST) !== null;
 	}
 
 	/**
@@ -398,15 +383,7 @@ class http_request_url {
 	 * @return array
 	 */
 	public function get_request_array(bool $unsafe = false): array {
-		$slot = $unsafe ? self::UNSAFE : self::FILTERED;
-		$output = [];
-		foreach ($this->request_params as $key => $values) {
-			if (array_key_exists($slot, $values)) {
-				$output[$key] = $values[$slot];
-			}
-		}
-
-		return $output;
+		return self::select_params($this->request_params, $unsafe);
 	}
 
 	/**
@@ -454,13 +431,7 @@ class http_request_url {
 	 * @return mixed
 	 */
 	public function input(string $key, mixed $default = null, bool $unsafe = false): mixed {
-		$key = strtolower($key);
-		$slot = $unsafe ? self::UNSAFE : self::FILTERED;
-		if (isset($this->request_params[$key]) && $this->request_params[$key]['source'] === self::SOURCE_INPUT) {
-			return $this->request_params[$key][$slot] ?? $default;
-		}
-
-		return $default;
+		return $this->source_bucket($key, self::SOURCE_INPUT)[$unsafe ? self::UNSAFE : self::FILTERED] ?? $default;
 	}
 
 	/**
@@ -469,8 +440,7 @@ class http_request_url {
 	 * @return bool
 	 */
 	public function has_input(string $key): bool {
-		$key = strtolower($key);
-		return isset($this->request_params[$key]) && $this->request_params[$key]['source'] === self::SOURCE_INPUT;
+		return $this->source_bucket($key, self::SOURCE_INPUT) !== null;
 	}
 
 	/**
@@ -608,12 +578,7 @@ class http_request_url {
 	 */
 	private function sanitize_value(mixed $value): mixed {
 		if (is_array($value)) {
-			$sanitized = [];
-			foreach ($value as $nested_key => $nested_value) {
-				$sanitized[$nested_key] = $this->sanitize_value($nested_value);
-			}
-
-			return $sanitized;
+			return array_map($this->sanitize_value(...), $value);
 		}
 
 		if (is_bool($value) || is_int($value) || is_float($value) || $value === null) {
@@ -634,18 +599,24 @@ class http_request_url {
 	 * @return array
 	 */
 	private function get_request_array_for_source(string $source, bool $unsafe = false): array {
+		return self::select_params($this->request_params, $unsafe, $source);
+	}
+
+	private static function select_params(array $params, bool $unsafe, ?string $source = null): array {
 		$slot = $unsafe ? self::UNSAFE : self::FILTERED;
 		$output = [];
-		foreach ($this->request_params as $key => $values) {
-			if (($values['source'] ?? '') !== $source) {
-				continue;
-			}
-
-			if (array_key_exists($slot, $values)) {
+		foreach ($params as $key => $values) {
+			if (($source === null || ($values['source'] ?? '') === $source) && array_key_exists($slot, $values)) {
 				$output[$key] = $values[$slot];
 			}
 		}
 
 		return $output;
+	}
+
+	private function source_bucket(string $key, string $source): ?array {
+		$values = $this->request_params[strtolower($key)] ?? null;
+
+		return $values !== null && $values['source'] === $source ? $values : null;
 	}
 }

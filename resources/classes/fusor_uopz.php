@@ -71,9 +71,7 @@ class fusor_uopz {
 					continue;
 				}
 
-				if ($installed) {
-					$registered++;
-				}
+				$registered += (int) $installed;
 			}
 		}
 
@@ -279,12 +277,10 @@ class fusor_uopz {
 	 */
 	public static function consume_reentry(array $target): bool {
 		$name = self::target_name($target);
-		if (!isset(self::$reentering[$name])) {
-			return false;
-		}
+		$reentering = isset(self::$reentering[$name]);
 		unset(self::$reentering[$name]);
 
-		return true;
+		return $reentering;
 	}
 
 	/**

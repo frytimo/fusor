@@ -61,6 +61,22 @@ if (strpos($activated_html, 'Fusor active') === false || strpos($activated_html,
 	exit(1);
 }
 
+$parameter_url = new \Frytimo\Fusor\resources\classes\http_request_url('/fusor/params');
+$parameter_url->set_query_param('nested', [7 => '<i>query</i>', 'enabled' => false, 'empty' => null]);
+$parameter_url->load_post(['flag' => false, 'empty' => null, 'html' => '<b>post</b>']);
+$parameter_url->load_request(['fallback' => '<b>request</b>', 'html' => 'overwritten']);
+if ($parameter_url->get_query_array() !== ['nested' => [7 => '&lt;i&gt;query&lt;/i&gt;', 'enabled' => false, 'empty' => null]]
+		|| $parameter_url->get_query_array(true) !== ['nested' => [7 => '<i>query</i>', 'enabled' => false, 'empty' => null]]
+		|| $parameter_url->get_post_array(true) !== ['flag' => false, 'empty' => null, 'html' => '<b>post</b>']
+		|| $parameter_url->post('HTML') !== '&lt;b&gt;post&lt;/b&gt;'
+		|| !$parameter_url->has_post('FLAG')
+		|| $parameter_url->has_input('fallback')
+		|| $parameter_url->get('fallback') !== '&lt;b&gt;request&lt;/b&gt;'
+		|| $parameter_url->get_request_array(true)['html'] !== '<b>post</b>') {
+	echo "FAIL: URL parameter helpers must preserve filtering, raw values, nulls, keys, and sources\n";
+	exit(1);
+}
+
 $captured_get_event = null;
 $captured_post_event = null;
 $before_get_hits = 0;
