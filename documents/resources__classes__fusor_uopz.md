@@ -2,7 +2,7 @@
 
 ## Summary
 - Classes/Interfaces/Traits: fusor_uopz
-- Functions/Methods: 14
+- Functions/Methods: 13
 
 ## Classes
 - fusor_uopz
@@ -16,8 +16,7 @@
 - build_context
 - invoke_handler
 - invoke_original_target
-- unset_return_wrapper
-- restore_return_wrapper
+- consume_reentry
 - call_uopz
 - target_name
 - callable_key

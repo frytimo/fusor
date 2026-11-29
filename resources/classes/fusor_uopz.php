@@ -16,13 +16,16 @@ use Frytimo\Fusor\resources\attributes\runtime_function;
  * (uopz_add_function) do persist, so they are only added or removed when needed.
  */
 class fusor_uopz {
-	private const UOPZ_FUNCTIONS = ['uopz_set_hook', 'uopz_set_return', 'uopz_unset_return', 'uopz_add_function', 'uopz_del_function'];
+	private const UOPZ_FUNCTIONS = ['uopz_set_hook', 'uopz_set_return', 'uopz_add_function', 'uopz_del_function'];
 
 	/** @var array<string,bool> */
 	private static array $installed = [];
 
 	/** @var array<string,bool> */
 	private static array $logged = [];
+
+	/** @var array<string,bool> Targets being re-invoked from their own return wrapper. */
+	private static array $reentering = [];
 
 	/**
 	 * Installs every discovered uopz-backed attribute.
@@ -135,7 +138,10 @@ class fusor_uopz {
 
 		if ($attribute->phase === 'enter') {
 			$result = self::call_uopz('uopz_set_hook', $target, function (...$arguments) use ($attribute, $target, $handler): void {
-				fusor_uopz::invoke_handler($handler, self::build_context($attribute, $target, $arguments, null));
+				if (fusor_uopz::consume_reentry($target)) {
+					return;
+				}
+				fusor_uopz::invoke_handler($handler, fusor_uopz::build_context($attribute, $target, $arguments, null));
 			});
 		} else {
 			if ($target['is_method'] && !$target['is_static']) {
@@ -143,18 +149,12 @@ class fusor_uopz {
 				return false;
 			}
 
-			$wrapper = null;
-			$wrapper = function (...$arguments) use (&$wrapper, $attribute, $target, $handler): mixed {
-				fusor_uopz::unset_return_wrapper($target);
-				try {
-					$result = fusor_uopz::invoke_original_target($target, $arguments);
-				} finally {
-					fusor_uopz::restore_return_wrapper($target, $wrapper);
-				}
+			// uopz runs the original target when it is called from inside its own return closure
+			$result = self::call_uopz('uopz_set_return', $target, function (...$arguments) use ($attribute, $target, $handler): mixed {
+				$result = fusor_uopz::invoke_original_target($target, $arguments);
 
-				return fusor_uopz::invoke_handler($handler, self::build_context($attribute, $target, $arguments, $result)) ?? $result;
-			};
-			$result = self::call_uopz('uopz_set_return', $target, $wrapper, true);
+				return fusor_uopz::invoke_handler($handler, fusor_uopz::build_context($attribute, $target, $arguments, $result)) ?? $result;
+			}, true);
 		}
 
 		if ($result === false) {
@@ -218,7 +218,10 @@ class fusor_uopz {
 		];
 	}
 
-	private static function build_context(on_method $attribute, array $target, array $arguments, mixed $result): array {
+	/**
+	 * @internal Public because uopz runs hook closures without fusor_uopz class scope.
+	 */
+	public static function build_context(on_method $attribute, array $target, array $arguments, mixed $result): array {
 		return [
 			'phase'     => $attribute->phase,
 			'target'    => $attribute->target,
@@ -256,28 +259,32 @@ class fusor_uopz {
 	}
 
 	/**
-	 * Calls the original target while its return wrapper is removed.
+	 * Calls the original target; uopz bypasses the return closure for calls made from inside it.
 	 */
 	public static function invoke_original_target(array $target, array $arguments): mixed {
-		return $target['is_method']
-			? forward_static_call_array([$target['class_name'], $target['function_name']], $arguments)
-			: call_user_func_array($target['function_name'], $arguments);
-	}
-
-	public static function unset_return_wrapper(array $target): void {
+		$name = self::target_name($target);
+		self::$reentering[$name] = true;
 		try {
-			self::call_uopz('uopz_unset_return', $target);
-		} catch (\Throwable $exception) {
-			self::log_once('unset_return:' . self::target_name($target), 'Failed to unset uopz return wrapper for ' . self::target_name($target) . ': ' . $exception->getMessage());
+			return $target['is_method']
+				? forward_static_call_array([$target['class_name'], $target['function_name']], $arguments)
+				: call_user_func_array($target['function_name'], $arguments);
+		} finally {
+			unset(self::$reentering[$name]);
 		}
 	}
 
-	public static function restore_return_wrapper(array $target, \Closure $wrapper): void {
-		try {
-			self::call_uopz('uopz_set_return', $target, $wrapper, true);
-		} catch (\Throwable $exception) {
-			self::log_once('restore_return:' . self::target_name($target), 'Failed to restore uopz return wrapper for ' . self::target_name($target) . ': ' . $exception->getMessage());
+	/**
+	 * Returns true once when an enter hook fires for the wrapper's re-invocation of its target,
+	 * so enter handlers run once per real call.
+	 */
+	public static function consume_reentry(array $target): bool {
+		$name = self::target_name($target);
+		if (!isset(self::$reentering[$name])) {
+			return false;
 		}
+		unset(self::$reentering[$name]);
+
+		return true;
 	}
 
 	/**
