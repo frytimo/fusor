@@ -21,7 +21,7 @@ It supports three main extension patterns:
 ## Directory Overview
 
 - `fusor/bootstrap.php`: loads Fusor and all app bootstrap files (`*/bootstrap/*.php`) in lexical order
-- `fusor/resources/attributes/`: hook attributes (`on`, `http_get`, `http_post`, `on_method`, `on_method_enter`, `on_method_exit`, `on_method_before`, `on_method_after`, `method_around`, `method_replace`, ~~`override_constant`~~, `runtime_function`)
+- `fusor/resources/attributes/`: hook attributes (`on`, `http_get`, `http_post`, `on_method`, `on_method_enter`, `on_method_exit`, `on_method_before`, `on_method_after`, `method_around`, `method_replace`, `runtime_function`)
 - `fusor/resources/classes/`: dispatcher, discovery, and optional uopz internals
 - `fusor/resources/fusor`: Fusor CLI utility (cache refresh/version/help)
 - `fusor/env-example`: sample Fusor `.env` config
@@ -419,24 +419,6 @@ class my_runtime_hooks {
 }
 ```
 
-### `#[override_constant(target: string, value: mixed = null, priority: int = 0)]`
-
-Use this optional attribute to redefine a global or class constant when uopz is available.
-
-Example:
-
-```php
-use Frytimo\Fusor\resources\attributes\override_constant;
-
-class my_constant_overrides {
-
-    #[override_constant(target: 'my_service::TIMEOUT', value: 45)]
-    public static function timeout_override(): int {
-        return 45;
-    }
-}
-```
-
 ### `#[runtime_function(target: string, action: string = 'add', priority: int = 0)]`
 
 Use this optional attribute to add or remove a runtime helper function using uopz.
@@ -620,8 +602,7 @@ Useful CLI utility options:
 - `-v` or `--version`
 - `-h` or `--help`
 
-When no option is provided, the utility checks whether the cache has expired (see `cache_expire_time` below)
-and rebuilds automatically if needed; otherwise, it performs a full refresh.
+When no option is provided, the utility performs a full refresh (same as `--update-cache`).
 
 ### Automatic cache expiry
 
@@ -638,8 +619,6 @@ When `cache_expire_time > 0`:
   expired cache is discarded and rebuilt on the next request.
 - **APCu cache** — the value is passed as the native TTL to `apcu_store`, so APCu expires the keys
   automatically without any additional check.
-- **CLI auto-expiry** — every time the `fusor` binary runs (for any reason), if the file cache is
-  older than `cache_expire_time` it is automatically rebuilt before any other operation.
 
 ### File cache location
 

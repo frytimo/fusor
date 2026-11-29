@@ -2,17 +2,14 @@
 
 ## Summary
 - Classes/Interfaces/Traits: env_loader
-- Functions/Methods: 6
+- Functions/Methods: 3
 
 ## Classes
 - env_loader
 
 ## Functions and Methods
-- load_env_file
-- load_text_file
+- load_env_file — Parse a `.env` file with `parse_ini_file()` (raw mode) and export its values.
 - set_env
-- get_settings
-- parse_env_text
 - normalize_env_value
 
 ## Source

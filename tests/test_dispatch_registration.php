@@ -72,4 +72,19 @@ if ($after_hits !== 1) {
 	exit(1);
 }
 
+if (\Frytimo\Fusor\resources\classes\fusor_dispatcher::has_listeners('exit')) {
+	echo "FAIL: on_method/runtime_function hooks must not be registered as event listeners\n";
+	exit(1);
+}
+
+$order = [];
+\Frytimo\Fusor\resources\classes\fusor_dispatcher::register_listener('prio.test', static function () use (&$order): void { $order[] = 'low'; }, -5);
+\Frytimo\Fusor\resources\classes\fusor_dispatcher::register_listener('prio.*', static function () use (&$order): void { $order[] = 'mid'; }, 50);
+\Frytimo\Fusor\resources\classes\fusor_dispatcher::register_listener('prio.test', static function () use (&$order): void { $order[] = 'high'; }, 100);
+\Frytimo\Fusor\resources\classes\fusor_dispatcher::dispatch(new \Frytimo\Fusor\resources\classes\fusor_event('prio.test'));
+if ($order !== ['high', 'mid', 'low']) {
+	echo "FAIL: expected listeners in priority order high, mid, low across patterns, got " . implode(', ', $order) . "\n";
+	exit(1);
+}
+
 echo "PASS: discovery registration and dispatch flow is working\n";

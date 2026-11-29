@@ -22,3 +22,11 @@ foreach ($methods as $method) {
 	echo "Arguments Raw (original string): " . $method['arguments_raw'] . "\n";
 	echo "---\n\n";
 }
+
+$missed_call = array_values(array_filter($methods, static fn(array $method): bool => $method['method'] === 'handle' && str_ends_with($method['class'], 'missed_call_webhook_listener')));
+if (empty($missed_call) || $missed_call[0]['arguments'] !== ['call.missed', 100]) {
+	echo "FAIL: expected positional arguments ['call.missed', 100] for missed_call_webhook_listener::handle\n";
+	exit(1);
+}
+
+echo "PASS: positional and named attribute arguments are parsed\n";

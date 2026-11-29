@@ -3,91 +3,45 @@
 namespace Frytimo\Fusor\resources\classes;
 
 /**
- * Uuid.
+ * Version 4 UUID value object.
  */
 class uuid implements \Stringable {
 	private string $uuid;
 
 	/**
-	 * Construct.
-	 * @param mixed $uuid
-	 * @return mixed
+	 * Use the given UUID when valid, otherwise generate a new random (v4) UUID.
+	 *
+	 * @param string $uuid
 	 */
 	public function __construct(string $uuid = '') {
-		if (static::is_uuid($uuid))
-			$this->uuid = $uuid;
-		else {
-			$os = strtolower(substr(PHP_OS, 0, 3));
-			switch ($os) {
-				case 'fre':
-				case 'lin':
-				case 'win':
-					$this->uuid = static::$os();
-					break;
-			}
-		}
+		$this->uuid = static::is_uuid($uuid) ? $uuid : static::generate();
 	}
 
-	/**
-	 * To String.
-	 * @return mixed
-	 */
-	public function __toString() {
+	public function __toString(): string {
 		return $this->uuid;
 	}
 
 	/**
-	 * Is uuid.
-	 * @param mixed $uuid
+	 * Returns true for a 36-character hyphenated or 32-character hex UUID.
+	 *
+	 * @param string|self $uuid
+	 *
 	 * @return bool
 	 */
 	public static function is_uuid(string|self $uuid): bool {
-		$is_uuid = false;
-		if (gettype($uuid) == 'string' || $uuid instanceof self) {
-			if (substr_count($uuid, '-') != 0 && strlen($uuid) == 36) {
-				$regex   = '/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i';
-				$is_uuid = preg_match($regex, $uuid);
-			} else if (strlen(preg_replace("#[^a-fA-F0-9]#", '', $uuid)) == 32) {
-				$regex   = '/^[0-9A-F]{32}$/i';
-				$is_uuid = preg_match($regex, $uuid);
-			}
-		}
-
-		return $is_uuid;
+		return preg_match('/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i', (string) $uuid) === 1;
 	}
 
 	/**
-	 * Fre.
-	 * @return mixed
-	 */
-	private static function fre() {
-		$uuid = trim(shell_exec("uuid -v 4"));
-		if (static::is_uuid($uuid)) {
-			return $uuid;
-		} else {
-			echo "Please install the following package.\n";
-			echo "pkg install ossp-uuid\n";
-			exit;
-		}
-	}
-
-	/**
-	 * Lin.
+	 * Generate a random RFC 4122 version 4 UUID.
+	 *
 	 * @return string
 	 */
-	private static function lin(): string {
-		return trim(file_get_contents('/proc/sys/kernel/random/uuid'));
-	}
+	public static function generate(): string {
+		$bytes = random_bytes(16);
+		$bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+		$bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
 
-	/**
-	 * Win.
-	 * @return string
-	 */
-	private static function win(): string {
-		$uuid = trim(com_create_guid(), '{}');
-		if (static::is_uuid($uuid))
-			return $uuid;
-		throw new \Exception("The com_create_guid() function failed to create a uuid.");
+		return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
 	}
 }
-

@@ -1,35 +1,19 @@
 # resources/fusor
 
 ## Summary
-- Classes/Interfaces/Traits: fusor_cli, command_option
-- Functions/Methods: 17 (1 standalone + 13 fusor_cli + 3 command_option)
+- Classes/Interfaces/Traits: None
+- Functions/Methods: 3
 
-## Standalone Functions
-- fusor_resolve_dir
+## Functions
+- fusor_resolve_dir — Locate the Fusor root directory.
+- fusor_restart_php_fpm — Restart the installed php-fpm service so preloaded classes are refreshed.
+- fusor_cli — Parse options with `getopt()` and run the requested action.
 
-## Classes
-- fusor_cli
-- command_option
-
-## fusor_cli Methods
-- run
-- parse_command_options
-- base_command_options
-- set_command_options
-- display_version
-- display_help_message
-- update_cache
-- shutdown
-- append_command_option
-- get_short_options
-- get_long_options
-- get_callbacks_for_option
-- call_function
-
-## command_option Methods
-- __construct
-- new
-- to_array
+## Options
+- `-h`, `--help` — Show help.
+- `-v`, `--version` — Show the version.
+- `-u`, `--update-cache` (default) — Rebuild the class and attribute caches, then restart php-fpm.
+- `-r`, `--rebuild-cache[=target]` — Rebuild `all`, `classes` (aliases `interfaces`, `inheritance`), `attributes`, or `methods`, then restart php-fpm.
 
 ## Source
 - ../resources/fusor

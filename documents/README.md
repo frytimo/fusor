@@ -61,7 +61,6 @@ and discovered automatically after PHP-FPM has been restarted.
 - [resources/classes/http_route_hook_dispatcher.php](./resources__classes__http_route_hook_dispatcher.md)
 - [resources/classes/missed_call_webhook_listener.php](./resources__classes__missed_call_webhook_listener.md)
 - [resources/classes/uuid.php](./resources__classes__uuid.md)
-- [resources/interfaces/switch_listener.php](./resources__interfaces__switch_listener.md)
 
 ## Runtime hook examples
 

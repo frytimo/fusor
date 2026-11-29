@@ -2,54 +2,37 @@
 
 ## Summary
 - Classes/Interfaces/Traits: auto_loader
-- Functions/Methods: 35
+- Functions/Methods: 34
 
 ## Classes
 - auto_loader
 
-## Functions and Methods
+## Public API
 - __construct
-- load_cache
+- load_cache / update_cache / is_cache_expired / clear_cache (static)
+- update — Rebuild class and attribute maps and write the cache.
+- rebuild_classes_cache
+- rebuild_attributes_cache
 - reload_classes
-- rebuild_traits_from_classes
-- update_cache
-- log
-- update
-- clear_cache
-- get_attributes
-- get_attributes_by_name
-- get_class_attributes
-- get_function_attributes
-- get_method_attributes
-- get_method_list
-- get_constant_attributes
-- get_property_attributes
-- default_attribute_map
-- reload_attributes
-- parse_attribute_file
-- add_attributes_to_target
-- consume_attribute_group
-- split_top_level_csv
-- next_significant_index
-- extract_method_modifiers
-- extract_visibility
-- is_namespace_token
-- get_short_name
+- get_attributes — Map of `class`, `interface`, `trait`, `function`, and `method` attributes.
 - get_class_list
 - get_interface_list
-- get_direct_implementers
-- get_child_interfaces
 - get_interfaces
-- get_traits
 - loader
-- cache_file_path
+- debug / info / notice / warning / error (static logging helpers)
+
+## Internal Methods
+- is_apcu_available, get_cache_file, reset_maps, get_scan_files
+- scan_file — One tokenizer pass per file that records class/interface/trait/enum declarations and attributes.
+- add_declaration, add_attributes, consume_attribute_group, next_significant_index, extract_method_modifiers
+- default_attribute_map, get_child_interfaces, log_threshold, log
 
 ## Runtime behavior note
+Classes, interfaces, inheritance, and attributes are stored in one cache payload (version 8):
+- APCu key `autoloader_cache` when APCu is available.
+- Otherwise the file `autoloader_cache.php` in `$_ENV['auto_loader_cache_path']` (default `sys_get_temp_dir()/fusionpbx_cache`).
 
-The current auto-loader implementation is intentionally in-memory only.
-It rebuilds its internal class, interface, inheritance, trait, and attribute maps from source files for the request and no longer persists those maps to APCu or disk.
-
-Legacy compatibility methods such as `load_cache`, `update_cache`, and `clear_cache` still exist, but they no longer provide persistent caching.
+Logging goes through `fusor_logger` once it is loaded; before that it falls back to `syslog`.
 
 ## Source
 - ../resources/classes/auto_loader.php

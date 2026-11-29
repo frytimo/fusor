@@ -2,13 +2,9 @@
 
 ## Summary
 - Classes/Interfaces/Traits: None
-- Functions/Methods: 1
+- Functions/Methods: 0
 
-## Classes
-- None
-
-## Functions and Methods
-- load_composer_autoloader
+Creates the global `$autoload` instance of `auto_loader`.
 
 ## Source
 - ../resources/bootstrap/100-autoloader.php

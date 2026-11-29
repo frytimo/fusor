@@ -5,91 +5,46 @@ namespace Frytimo\Fusor\resources\classes;
 use auto_loader;
 
 /**
- * Fusor discovery.
+ * Normalizes the attribute metadata indexed by auto_loader into a registry.
+ *
+ * The registry is built once per request; pass $force_refresh to rebuild it.
  */
 class fusor_discovery {
-	private const CACHE_KEY = 'fusor_discovery_registry';
-	private const CACHE_FILE = 'fusor_discovery_cache.php';
-	private const CACHE_VERSION = 6;
+	private const EMPTY_REGISTRY = ['all' => [], 'by_target_type' => [], 'methods' => []];
+
+	private static array $registry = self::EMPTY_REGISTRY;
+	private static bool $discovered = false;
 
 	/**
-	 * Generic attribute discovery registry.
+	 * Builds the registry from the auto_loader attribute map.
 	 *
-	 * @var array<string,mixed>
-	 */
-	private static array $registry = [
-		'all' => [],
-		'by_target_type' => [],
-		'methods' => [],
-	];
-
-	/**
-	 * Discover attributes.
-	 *
-	 * @param mixed $auto_loader
-	 * @param mixed $force_refresh
+	 * @param auto_loader $auto_loader
+	 * @param bool        $force_refresh Rebuild even when already discovered in this request.
 	 *
 	 * @return void
 	 */
 	public static function discover_attributes(auto_loader $auto_loader, bool $force_refresh = false): void {
-		self::$registry = [
-			'all' => [],
-			'by_target_type' => [],
-			'methods' => [],
-		];
-
-		// Retrieve cached registry of attributes
-		if (function_exists('apcu_enabled') && apcu_enabled() && apcu_exists(self::CACHE_KEY) && !$force_refresh) {
-			self::$registry = apcu_fetch(self::CACHE_KEY);
+		if (self::$discovered && !$force_refresh) {
 			return;
 		}
 
-		if (!method_exists($auto_loader, 'get_attributes')) {
-			// Keep startup compatible when the global auto_loader implementation
-			// does not yet expose attribute metadata helpers.
-			return;
-		}
-
-		$attributes = $auto_loader->get_attributes();
-		foreach ($attributes as $target_type => $targets) {
-			if (!is_array($targets)) {
-				continue;
-			}
-
-			// Get the target entries
+		self::$registry = self::EMPTY_REGISTRY;
+		foreach ($auto_loader->get_attributes() as $target_type => $targets) {
 			foreach ($targets as $target_name => $entries) {
-				if (!is_array($entries)) {
-					continue;
-				}
-
-				// Normalize and store each entry in the registry
-				foreach ($entries as $entry) {
-					if (!is_array($entry)) {
-						continue;
-					}
-
-					// Normalize the entry and store it in the registry
-					$normalized = self::normalize_entry((string) $target_type, (string) $target_name, $entry);
+				foreach (array_values($entries) as $position => $entry) {
+					$normalized = self::normalize_entry((string) $target_type, (string) $target_name, $entry, $position);
 					self::$registry['all'][] = $normalized;
 					self::$registry['by_target_type'][$target_type][] = $normalized;
-
-					// Store method entries separately for easy access
 					if ($target_type === 'method') {
 						self::$registry['methods'][] = $normalized;
 					}
 				}
 			}
 		}
-
-		// Cache registry of attributes
-		if (function_exists('apcu_enabled') && apcu_enabled()) {
-			apcu_add(self::CACHE_KEY, self::$registry, 600);
-		}
+		self::$discovered = true;
 	}
 
 	/**
-	 * Returns the complete attribute registry.
-	 *
 	 * @return array<string,mixed>
 	 */
 	public static function get_registry(): array {
@@ -99,362 +54,120 @@ class fusor_discovery {
 	/**
 	 * Returns all discovered attributes, optionally filtered by attribute name.
 	 *
-	 * @param string $attribute_name
+	 * @param string $attribute_name Fully-qualified or short attribute name (case-insensitive)
 	 *
 	 * @return array<int,array<string,mixed>>
 	 */
 	public static function get_attributes(string $attribute_name = ''): array {
-		$entries = self::$registry['all'] ?? [];
-		if ($attribute_name === '') {
-			return $entries;
-		}
-
-		$lookup_full = strtolower(trim($attribute_name, " \n\r\t\v\x00\\"));
-		$lookup_short = strtolower(self::get_short_name($attribute_name));
-
-		return array_values(array_filter($entries, static function (array $entry) use ($lookup_full, $lookup_short): bool {
-			$entry_full = strtolower((string) ($entry['attribute'] ?? ''));
-			$entry_short = strtolower((string) ($entry['attribute_short'] ?? ''));
-			return $entry_full === $lookup_full || $entry_short === $lookup_short;
-		}));
+		return self::filter_by_name(self::$registry['all'], $attribute_name);
 	}
 
 	/**
-	 * Returns entries for a specific target type.
-	 *
 	 * @param string $target_type
 	 *
 	 * @return array<int,array<string,mixed>>
 	 */
 	public static function get_by_target_type(string $target_type): array {
-		$target_type = trim($target_type);
-		if ($target_type === '') {
-			return [];
-		}
-
-		return self::$registry['by_target_type'][$target_type] ?? [];
+		return self::$registry['by_target_type'][trim($target_type)] ?? [];
 	}
 
 	/**
-	 * Returns method entries (always includes class + method).
+	 * Returns method entries, optionally filtered by attribute name.
 	 *
-	 * @param string $attribute_name Optional filter by attribute name
+	 * @param string $attribute_name Fully-qualified or short attribute name (case-insensitive)
 	 *
 	 * @return array<int,array<string,mixed>>
 	 */
 	public static function get_methods(string $attribute_name = ''): array {
-		$methods = self::$registry['methods'] ?? [];
-		if ($attribute_name === '') {
-			return $methods;
-		}
-
-		$lookup_full = strtolower(trim($attribute_name, " \n\r\t\v\x00\\"));
-		$lookup_short = strtolower(self::get_short_name($attribute_name));
-
-		return array_values(array_filter($methods, static function (array $entry) use ($lookup_full, $lookup_short): bool {
-			$entry_full = strtolower((string) ($entry['attribute'] ?? ''));
-			$entry_short = strtolower((string) ($entry['attribute_short'] ?? ''));
-			return $entry_full === $lookup_full || $entry_short === $lookup_short;
-		}));
+		return self::filter_by_name(self::$registry['methods'], $attribute_name);
 	}
 
 	/**
-	 * Loads listeners from APCu/file cache when the source metadata timestamp matches.
-	 *
-	 * @param int $source_mtime
-	 *
-	 * @return bool
-	 */
-	private static function load_cache(int $source_mtime): bool {
-		unset($source_mtime);
-		return false;
-	}
-
-	/**
-	 * Stores listeners to APCu when available and file cache as fallback.
-	 *
-	 * @param int $source_mtime
-	 *
-	 * @return void
-	 */
-	private static function store_cache(int $source_mtime): void {
-		unset($source_mtime);
-	}
-
-	/**
-	 * Clears the discovery cache from APCu and disk.
+	 * Empties the registry so the next discover_attributes() call rebuilds it.
 	 *
 	 * @return void
 	 */
 	public static function clear_cache(): void {
-		self::$registry = [
-			'all' => [],
-			'by_target_type' => [],
-			'methods' => [],
-		];
+		self::$registry   = self::EMPTY_REGISTRY;
+		self::$discovered = false;
 	}
 
-	/**
-	 * Returns the source metadata timestamp used to invalidate cache.
-	 *
-	 * @return int
-	 */
-	private static function get_source_mtime(): int {
-		if (!defined('auto_loader::ATTRIBUTES_FILE')) {
-			return 0;
+	private static function filter_by_name(array $entries, string $attribute_name): array {
+		$full = strtolower(trim($attribute_name, " \n\r\t\v\x00\\"));
+		if ($full === '') {
+			return $entries;
 		}
+		$short = strtolower(self::get_short_name($full));
 
-		$attributes_cache_file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . auto_loader::ATTRIBUTES_FILE;
-		if (!file_exists($attributes_cache_file)) {
-			return 0;
-		}
-
-		$mtime = @filemtime($attributes_cache_file);
-		return $mtime === false ? 0 : (int) $mtime;
+		return array_values(array_filter($entries, static fn(array $entry): bool =>
+			strtolower($entry['attribute']) === $full || strtolower($entry['attribute_short']) === $short
+		));
 	}
 
 	/**
-	 * Returns the path used for file cache.
-	 *
-	 * @return string
-	 */
-	private static function get_cache_file_path(): string {
-		return sys_get_temp_dir() . DIRECTORY_SEPARATOR . self::CACHE_FILE;
-	}
-
-	/**
-	 * Validates discovery cache payload structure.
-	 *
-	 * @param mixed $payload
-	 * @param int   $source_mtime
-	 *
-	 * @return bool
-	 */
-	private static function is_valid_cache_payload($payload, int $source_mtime): bool {
-		return is_array($payload)
-			&& ($payload['version'] ?? null) === self::CACHE_VERSION
-			&& (int) ($payload['source_mtime'] ?? -1) === $source_mtime
-			&& isset($payload['registry'])
-			&& is_array($payload['registry']);
-	}
-
-	/**
-	 * Indicates whether APCu is available and enabled.
-	 *
-	 * @return bool
-	 */
-	private static function is_apcu_enabled(): bool {
-		return function_exists('apcu_enabled') && apcu_enabled();
-	}
-
-	/**
-	 * Normalizes entries from auto_loader for consistent discovery lookups.
+	 * Normalizes one auto_loader entry.
 	 *
 	 * @param string $target_type
 	 * @param string $target_name
 	 * @param array  $entry
+	 * @param int    $position Index of the entry among the target's attributes, in source order
 	 *
 	 * @return array<string,mixed>
 	 */
-	private static function normalize_entry(string $target_type, string $target_name, array $entry): array {
+	private static function normalize_entry(string $target_type, string $target_name, array $entry, int $position = 0): array {
 		$attribute_name = (string) ($entry['attribute'] ?? '');
-		$class_name = (string) ($entry['class'] ?? '');
-		$method_name = (string) ($entry['method'] ?? '');
-
-		if ($target_type === 'method' && ($class_name === '' || $method_name === '') && strpos($target_name, '::') !== false) {
-			$parts = explode('::', $target_name, 2);
-			$class_name = $parts[0] ?? '';
-			$method_name = $parts[1] ?? '';
+		$class_name     = (string) ($entry['class'] ?? '');
+		$method_name    = (string) ($entry['method'] ?? '');
+		if ($target_type === 'method' && ($class_name === '' || $method_name === '') && str_contains($target_name, '::')) {
+			[$class_name, $method_name] = explode('::', $target_name, 2);
 		}
 
-		$arguments_string = (string) ($entry['arguments'] ?? '');
-		$parsed_arguments = self::parse_arguments($arguments_string);
-
 		return [
-			'attribute' => $attribute_name,
+			'attribute'       => $attribute_name,
 			'attribute_short' => self::get_short_name($attribute_name),
-			'target_type' => $target_type,
-			'target' => $target_name,
-			'class' => $class_name,
-			'method' => $method_name,
-			'is_static' => (bool) ($entry['is_static'] ?? false),
-			'visibility' => (string) ($entry['visibility'] ?? 'public'),
-			'arguments' => $parsed_arguments,
-			'arguments_raw' => $arguments_string,
-			'raw' => (string) ($entry['raw'] ?? ''),
-			'file' => (string) ($entry['file'] ?? ''),
-			'line' => (int) ($entry['line'] ?? 0),
+			'target_type'     => $target_type,
+			'target'          => $target_name,
+			'class'           => $class_name,
+			'method'          => $method_name,
+			'is_static'       => (bool) ($entry['is_static'] ?? false),
+			'visibility'      => (string) ($entry['visibility'] ?? 'public'),
+			'arguments'       => self::reflect_arguments($target_type, $target_name, $attribute_name, $position),
+			'arguments_raw'   => (string) ($entry['arguments'] ?? ''),
+			'raw'             => (string) ($entry['raw'] ?? ''),
+			'file'            => (string) ($entry['file'] ?? ''),
+			'line'            => (int) ($entry['line'] ?? 0),
 		];
 	}
 
 	/**
-	 * Parses a string of named arguments into an associative array.
-	 * Examples: "event_name: 'call.missed', priority: 100" => ['event_name' => 'call.missed', 'priority' => 100]
+	 * Returns the attribute's arguments as evaluated by PHP: positional arguments
+	 * under integer keys and named arguments under their names.
 	 *
-	 * @param string $arguments_string
+	 * Returns an empty array when the target cannot be reflected.
 	 *
-	 * @return array<string,mixed>
+	 * @return array<int|string,mixed>
 	 */
-	private static function parse_arguments(string $arguments_string): array {
-		$arguments_string = trim($arguments_string);
-		if ($arguments_string === '') {
-			return [];
-		}
-
-		$result = [];
-		$parts = self::split_arguments($arguments_string);
-
-		foreach ($parts as $part) {
-			$part = trim($part);
-			if ($part === '') {
-				continue;
-			}
-
-			// Try to match key: value pattern
-			if (preg_match('/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+)$/s', $part, $match)) {
-				$key = trim($match[1]);
-				$value_str = trim($match[2]);
-				$value = self::parse_value($value_str);
-				$result[$key] = $value;
-			}
-		}
-
-		return $result;
-	}
-
-	/**
-	 * Parses a single value from a string representation.
-	 *
-	 * @param string $value_str
-	 *
-	 * @return mixed
-	 */
-	private static function parse_value(string $value_str): mixed {
-		$value_str = trim($value_str);
-
-		// Boolean
-		if ($value_str === 'true') {
-			return true;
-		}
-		if ($value_str === 'false') {
-			return false;
-		}
-
-		// Null
-		if ($value_str === 'null') {
-			return null;
-		}
-
-		// String with single quotes
-		if (preg_match('/^\'(.*?)\'$/s', $value_str, $match)) {
-			return stripcslashes($match[1]);
-		}
-
-		// String with double quotes
-		if (preg_match('/^"(.*?)"$/s', $value_str, $match)) {
-			return stripcslashes($match[1]);
-		}
-
-		// Array notation
-		if (preg_match('/^\[(.*)\]$/s', $value_str, $match)) {
-			$array_content = trim($match[1]);
-			if ($array_content === '') {
+	private static function reflect_arguments(string $target_type, string $target_name, string $attribute_name, int $position): array {
+		try {
+			$reflection = match ($target_type) {
+				'method'   => new \ReflectionMethod($target_name),
+				'function' => new \ReflectionFunction($target_name),
+				default    => new \ReflectionClass($target_name),
+			};
+			$attribute = $reflection->getAttributes()[$position] ?? null;
+			if ($attribute === null || strcasecmp(self::get_short_name($attribute->getName()), self::get_short_name($attribute_name)) !== 0) {
 				return [];
 			}
-			// Parse array elements
-			$elements = self::split_arguments($array_content);
-			$array_result = [];
-			foreach ($elements as $element) {
-				$element = trim($element);
-				if ($element !== '') {
-					// Try key => value or just value
-					if (preg_match('/^([a-zA-Z_][a-zA-Z0-9_]*|\d+)\s*=>\s*(.+)$/s', $element, $element_match)) {
-						$array_result[$element_match[1]] = self::parse_value($element_match[2]);
-					} else {
-						$array_result[] = self::parse_value($element);
-					}
-				}
-			}
-			return $array_result;
-		}
 
-		// Integer
-		if (preg_match('/^-?\d+$/', $value_str)) {
-			return (int) $value_str;
+			return $attribute->getArguments();
+		} catch (\Throwable $exception) {
+			return [];
 		}
-
-		// Float
-		if (preg_match('/^-?\d+\.\d+$/', $value_str)) {
-			return (float) $value_str;
-		}
-
-		// Fallback: return as string
-		return $value_str;
 	}
 
-	/**
-	 * Splits argument string by commas, respecting nested structures.
-	 *
-	 * @param string $arguments_string
-	 *
-	 * @return array<int,string>
-	 */
-	private static function split_arguments(string $arguments_string): array {
-		$parts = [];
-		$current = '';
-		$depth = 0;
-		$in_string = false;
-		$string_char = '';
-
-		for ($i = 0; $i < strlen($arguments_string); ++$i) {
-			$char = $arguments_string[$i];
-
-			// Handle string delimiters
-			if (($char === '"' || $char === "'") && ($i === 0 || $arguments_string[$i - 1] !== '\\')) {
-				if (!$in_string) {
-					$in_string = true;
-					$string_char = $char;
-				} elseif ($char === $string_char) {
-					$in_string = false;
-				}
-			}
-
-			// Track depth (outside strings)
-			if (!$in_string) {
-				if ($char === '[' || $char === '(') {
-					++$depth;
-				} elseif ($char === ']' || $char === ')') {
-					--$depth;
-				}
-
-				// Split on comma at depth 0
-				if ($char === ',' && $depth === 0) {
-					$parts[] = $current;
-					$current = '';
-					continue;
-				}
-			}
-
-			$current .= $char;
-		}
-
-		if ($current !== '') {
-			$parts[] = $current;
-		}
-
-		return $parts;
-	}
-
-	/**
-	 * Returns the short (basename) form of a class-like name.
-	 *
-	 * @param string $name
-	 *
-	 * @return string
-	 */
 	private static function get_short_name(string $name): string {
-		$parts = explode('\\', trim($name, '\\'));
-		return end($parts) ?: '';
-	}
+		$position = strrpos($name, '\\');
 
+		return $position === false ? $name : substr($name, $position + 1);
+	}
 }

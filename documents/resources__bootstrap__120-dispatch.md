@@ -2,13 +2,9 @@
 
 ## Summary
 - Classes/Interfaces/Traits: None
-- Functions/Methods: 1
+- Functions/Methods: 0
 
-## Classes
-- None
-
-## Functions and Methods
-- dispatch
+Calls `fusor_dispatcher::dispatch_render_events()` for the current script.
 
 ## Source
 - ../resources/bootstrap/120-dispatch.php

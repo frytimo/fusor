@@ -2,34 +2,45 @@
 
 namespace Frytimo\Fusor\resources\classes;
 
+use Frytimo\Fusor\resources\attributes\on;
+use Frytimo\Fusor\resources\attributes\on_method;
+use Frytimo\Fusor\resources\attributes\runtime_function;
+
 /**
- * Fusor dispatcher.
+ * Registers #[on(...)] listeners and dispatches events to them.
+ *
+ * Event patterns use fnmatch() syntax. A pattern ending in '/*' also matches the
+ * base path unless match_directory_on_wildcard=false, and '/**\/' also matches
+ * zero directories.
  */
 class fusor_dispatcher {
+	/** @var array<string,array<int,array<string,callable>>> event pattern => priority => key => listener */
 	private static array $listeners = [];
 
+	/** @var array<int,array{0:string[],1:array}> event groups dispatched when output is complete */
+	private static array $output_groups = [];
+
+	private static ?int $output_level = null;
+
 	/**
-	 * Register listener.
-	 * @param mixed $event_name
-	 * @param mixed $listener
-	 * @param mixed $priority
+	 * @param string   $event_name Event name or fnmatch() pattern
+	 * @param callable $listener
+	 * @param int      $priority   Higher priorities run first
+	 *
 	 * @return void
 	 */
 	public static function register_listener(string $event_name, callable $listener, int $priority = 0): void {
 		$event_name = trim($event_name);
-		if ($event_name === '') {
-			return;
+		if ($event_name !== '') {
+			self::$listeners[$event_name][$priority][self::get_listener_key($listener)] = $listener;
 		}
-
-		$listener_key = self::get_listener_key($listener);
-		self::$listeners[$event_name][$priority][$listener_key] = $listener;
-		krsort(self::$listeners[$event_name], SORT_NUMERIC);
 	}
 
 	/**
-	 * Build a stable listener key so different classes sharing the same method
-	 * name do not collide in listener storage.
-	 * @param mixed $listener
+	 * Builds a stable key so a listener is only invoked once per dispatch.
+	 *
+	 * @param callable $listener
+	 *
 	 * @return string
 	 */
 	private static function get_listener_key(callable $listener): string {
@@ -38,282 +49,68 @@ class fusor_dispatcher {
 		}
 
 		if (is_array($listener)) {
-			$target = $listener[0] ?? '';
-			$method = (string) ($listener[1] ?? '');
-
-			if (is_object($target)) {
-				return 'obj:' . get_class($target) . '#' . spl_object_id($target) . '::' . $method;
-			}
-
-			return 'cls:' . ltrim((string) $target, '\\') . '::' . $method;
+			[$target, $method] = $listener;
+			return is_object($target)
+				? 'obj:' . spl_object_id($target) . '::' . $method
+				: 'cls:' . strtolower(ltrim($target, '\\')) . '::' . strtolower($method);
 		}
 
-		if ($listener instanceof \Closure) {
-			return 'closure:' . spl_object_id($listener);
-		}
-
-		if (is_object($listener)) {
-			return 'invokable:' . get_class($listener) . '#' . spl_object_id($listener);
-		}
-
-		return 'listener:' . md5(serialize($listener));
+		return 'obj:' . spl_object_id($listener);
 	}
 
-	/**
-	 * Clear listeners.
-	 * @return void
-	 */
 	public static function clear_listeners(): void {
 		self::$listeners = [];
 	}
 
-	/**
-	 * Has listeners.
-	 * @param mixed $event_name
-	 * @return bool
-	 */
 	public static function has_listeners(string $event_name): bool {
-		$event_name = trim($event_name);
-		if ($event_name === '') {
-			return false;
-		}
-
-		foreach (self::$listeners as $registered_event => $prioritized_listeners) {
-			if (!self::event_matches($registered_event, $event_name)) {
-				continue;
-			}
-
-			foreach ($prioritized_listeners as $listeners) {
-				if (!empty($listeners)) {
-					return true;
-				}
-			}
-		}
-
-		return false;
+		return !empty(self::get_matching_listeners(trim($event_name)));
 	}
 
 	/**
-	 * Determine whether a registered event pattern matches a runtime event name.
-	 * A trailing /* in the registered pattern also matches the base path itself.
-	 * @param mixed $registered_event
-	 * @param mixed $event_name
-	 * @return bool
-	 */
-	private static function event_matches(string $registered_event, string $event_name): bool {
-		if (fnmatch($registered_event, $event_name)) {
-			return true;
-		}
-
-		// Support `/**/` as "zero or more directories" by also checking a
-		// collapsed variant where the double-star segment is removed.
-		if (strpos($registered_event, '/**/') !== false) {
-			$collapsed_pattern = str_replace('/**/', '/', $registered_event);
-			if (fnmatch($collapsed_pattern, $event_name)) {
-				return true;
-			}
-		}
-
-		if (!str_ends_with($registered_event, '/*')) {
-			return false;
-		}
-
-		if (!self::is_directory_wildcard_base_match_enabled()) {
-			return false;
-		}
-
-		$base_pattern = substr($registered_event, 0, -2);
-		$base_pattern = $base_pattern !== '/' ? rtrim($base_pattern, '/') : '/';
-		$normalized_event = $event_name !== '/' ? rtrim($event_name, '/') : '/';
-
-		return $normalized_event === $base_pattern;
-	}
-
-	/**
-	 * Returns whether `.../*` listeners should also match the base directory
-	 * path with no trailing segment.
+	 * Registers every public static method carrying an #[on(...)] attribute
+	 * (including #[http_get]/#[http_post]), replacing existing listeners.
 	 *
-	 * Config key: match_directory_on_wildcard=true|false
+	 * #[on_method_*] and #[runtime_function] are uopz hooks and are not registered here.
 	 *
-	 * @return bool
-	 */
-	private static function is_directory_wildcard_base_match_enabled(): bool {
-		$value = $_ENV['match_directory_on_wildcard'] ?? true;
-
-		if (is_bool($value)) {
-			return $value;
-		}
-
-		if (is_int($value)) {
-			return $value !== 0;
-		}
-
-		$parsed = filter_var((string) $value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-		if ($parsed === null) {
-			return true;
-		}
-
-		return $parsed;
-	}
-
-	/**
-	 * Register all static public methods using #[on(...)] discovered by fusor_discovery.
-	 *
-	 * @param \auto_loader $autoload      The auto_loader instance to use for discovering classes and methods with the #[on(...)] attribute.
-	 * @param bool         $force_refresh Force a refresh of the auto_loader's class map and attribute discovery. This is useful if new classes have been added since the last discovery.
+	 * @param \auto_loader $autoload
+	 * @param bool         $force_refresh Rebuild the class map and attribute registry first
 	 *
 	 * @return int Number of listeners registered
 	 */
 	public static function register_discovered_listeners(\auto_loader $autoload, bool $force_refresh = false): int {
-		require_once dirname(__DIR__) . '/attributes/on.php';
-
-		if ($force_refresh && method_exists($autoload, 'update')) {
+		if ($force_refresh) {
 			$autoload->update();
 		}
 
 		self::clear_listeners();
-
-		if (!method_exists($autoload, 'get_attributes')) {
-			return self::register_discovered_listeners_from_class_map($autoload);
-		}
-
 		fusor_discovery::discover_attributes($autoload, $force_refresh);
 
-		$methods = fusor_discovery::get_methods();
 		$registered = 0;
-		$processed_methods = [];
-
-		foreach ($methods as $method_entry) {
-			$class_name = trim((string) ($method_entry['class'] ?? ''));
-			$method_name = trim((string) ($method_entry['method'] ?? ''));
-
-			if ($class_name === '' || $method_name === '') {
+		$processed  = [];
+		foreach (fusor_discovery::get_methods() as $entry) {
+			$method_key = $entry['class'] . '::' . $entry['method'];
+			if (isset($processed[$method_key])) {
 				continue;
 			}
-
-			$method_key = $class_name . '::' . $method_name;
-			if (isset($processed_methods[$method_key])) {
-				continue;
-			}
-
-			$processed_methods[$method_key] = true;
-
-			if (!class_exists($class_name)) {
-				continue;
-			}
+			$processed[$method_key] = true;
 
 			try {
-				$reflection_method = new \ReflectionMethod($class_name, $method_name);
-			} catch (\ReflectionException $exception) {
-				trigger_error('Fusor failed to reflect method ' . $method_key . ': ' . $exception->getMessage(), E_USER_WARNING);
-				continue;
-			}
-
-			if (!$reflection_method->isPublic() || !$reflection_method->isStatic()) {
-				continue;
-			}
-
-			$attributes = $reflection_method->getAttributes('frytimo\\fusor\\resources\\attributes\\on', \ReflectionAttribute::IS_INSTANCEOF);
-			foreach ($attributes as $attribute) {
-				try {
-					$listener_attribute = $attribute->newInstance();
-				} catch (\Throwable $exception) {
-					trigger_error('Fusor failed to instantiate attribute on ' . $method_key . ': ' . $exception->getMessage(), E_USER_WARNING);
+				$reflection = new \ReflectionMethod($entry['class'], $entry['method']);
+				if (!$reflection->isPublic() || !$reflection->isStatic()) {
 					continue;
 				}
 
-				$event_name = trim((string) ($listener_attribute->event_name ?? ''));
-				if ($event_name === '') {
-					continue;
-				}
-
-				$priority = (int) ($listener_attribute->priority ?? 0);
-				self::register_listener($event_name, [$class_name, $method_name], $priority);
-				++$registered;
-			}
-		}
-
-		return $registered;
-	}
-
-	/**
-	 * Fallback listener discovery for environments where auto_loader does not
-	 * expose get_attributes().
-	 *
-	 * @param \auto_loader $autoload The auto_loader instance to use for discovering classes and methods with the #[on(...)] attribute.
-	 *
-	 * @return int
-	 */
-	private static function register_discovered_listeners_from_class_map(\auto_loader $autoload): int {
-		if (!method_exists($autoload, 'get_class_list')) {
-			return 0;
-		}
-
-		$class_list = $autoload->get_class_list();
-		if (!is_array($class_list) || empty($class_list)) {
-			return 0;
-		}
-
-		$registered = 0;
-		foreach ($class_list as $class_name => $path) {
-			if (!is_string($class_name) || trim($class_name) === '') {
-				continue;
-			}
-
-			if (!is_string($path) || !is_file($path)) {
-				continue;
-			}
-
-			$file_contents = @file_get_contents($path);
-			if (!is_string($file_contents) || $file_contents === '') {
-				continue;
-			}
-
-			$has_on_attribute = strpos($file_contents, 'frytimo\\fusor\\resources\\attributes\\on') !== false
-				|| strpos($file_contents, '#[on(') !== false
-				|| strpos($file_contents, '#[\\frytimo\\fusor\\resources\\attributes\\on') !== false;
-
-			if (!$has_on_attribute) {
-				continue;
-			}
-
-			if (!class_exists($class_name, false)) {
-				try {
-					@include_once $path;
-				} catch (\Throwable $exception) {
-					continue;
-				}
-			}
-
-			if (!class_exists($class_name, false)) {
-				continue;
-			}
-
-			try {
-				$reflection_class = new \ReflectionClass($class_name);
-			} catch (\ReflectionException $exception) {
-				continue;
-			}
-
-			foreach ($reflection_class->getMethods(\ReflectionMethod::IS_PUBLIC | \ReflectionMethod::IS_STATIC) as $reflection_method) {
-				$attributes = $reflection_method->getAttributes('frytimo\\fusor\\resources\\attributes\\on', \ReflectionAttribute::IS_INSTANCEOF);
-				foreach ($attributes as $attribute) {
-					try {
-						$listener_attribute = $attribute->newInstance();
-					} catch (\Throwable $exception) {
-						trigger_error('Fusor failed to instantiate attribute on ' . $class_name . '::' . $reflection_method->getName() . ': ' . $exception->getMessage(), E_USER_WARNING);
+				foreach ($reflection->getAttributes(on::class, \ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
+					$listener = $attribute->newInstance();
+					if ($listener instanceof on_method || $listener instanceof runtime_function) {
 						continue;
 					}
 
-					$event_name = trim((string) ($listener_attribute->event_name ?? ''));
-					if ($event_name === '') {
-						continue;
-					}
-
-					$priority = (int) ($listener_attribute->priority ?? 0);
-					self::register_listener($event_name, [$class_name, $reflection_method->getName()], $priority);
+					self::register_listener($listener->event_name, [$reflection->class, $reflection->name], $listener->priority);
 					++$registered;
 				}
+			} catch (\Throwable $exception) {
+				trigger_error('Fusor failed to register listeners on ' . $method_key . ': ' . $exception->getMessage(), E_USER_WARNING);
 			}
 		}
 
@@ -321,41 +118,164 @@ class fusor_dispatcher {
 	}
 
 	/**
-	 * Dispatch the event to registered listeners
+	 * Calls every listener whose pattern matches the event, highest priority first.
 	 *
-	 * @param fusor_event $event The event to dispatch to registered listeners.
-	 * @param array<string,bool>|null $invoked_listeners Listener keys already invoked for the current lifecycle timing.
+	 * Listeners with equal priority run in registration order. A listener already
+	 * present in $invoked_listeners is skipped, so the same set can be shared by
+	 * related events to call each listener only once.
+	 *
+	 * @param fusor_event             $event
+	 * @param array<string,bool>|null $invoked_listeners
 	 *
 	 * @return void
 	 */
 	public static function dispatch(fusor_event $event, ?array &$invoked_listeners = null): void {
-		if ($invoked_listeners === null) {
-			$invoked_listeners = [];
+		$invoked_listeners ??= [];
+		foreach (self::get_matching_listeners($event->name) as $key => $listener) {
+			if (isset($invoked_listeners[$key])) {
+				continue;
+			}
+			$invoked_listeners[$key] = true;
+
+			try {
+				$listener($event);
+			} catch (\Throwable $exception) {
+				trigger_error('Fusor listener failure for event ' . $event->name . ': ' . $exception->getMessage(), E_USER_WARNING);
+			}
+		}
+	}
+
+	/**
+	 * Dispatches the events after the script finishes, with the script's output in
+	 * $event->data['html'] (by reference). The modified html is then sent.
+	 *
+	 * All callers share one output buffer, so every group sees the full output and
+	 * the changes made by earlier groups. Within a group each listener runs once.
+	 *
+	 * @param string[] $event_names
+	 * @param array    $data Additional event data
+	 *
+	 * @return bool True when at least one event has listeners and output is being captured
+	 */
+	public static function dispatch_on_output(array $event_names, array $data = []): bool {
+		$event_names = array_values(array_filter($event_names, [self::class, 'has_listeners']));
+		if (empty($event_names)) {
+			return false;
 		}
 
-		$event_name = $event->name;
-		foreach (self::$listeners as $registered_event => $prioritized_listeners) {
-			// Sort the listeners by priority in ascending order so that higher priority listeners are called first.
-			usort($prioritized_listeners, function ($a, $b) {
-				return $a['priority'] <=> $b['priority']; // Sort by priority ascending
-			});
-			if (self::event_matches($registered_event, $event_name)) {
-				foreach ($prioritized_listeners as $priority => $listeners) {
-					foreach ($listeners as $listener) {
-						$listener_key = self::get_listener_key($listener);
-						if (isset($invoked_listeners[$listener_key])) {
-							continue;
-						}
-						$invoked_listeners[$listener_key] = true;
+		self::$output_groups[] = [$event_names, $data];
+		if (self::$output_level === null) {
+			self::$output_level = ob_get_level();
+			ob_start();
+			register_shutdown_function([self::class, 'flush_output']);
+		}
 
-						try {
-							call_user_func($listener, $event);
-						} catch (\Throwable $exception) {
-							trigger_error('Fusor listener failure for event ' . $event_name . ': ' . $exception->getMessage(), E_USER_WARNING);
-						}
-					}
+		return true;
+	}
+
+	/**
+	 * Shutdown handler for dispatch_on_output().
+	 *
+	 * @internal
+	 *
+	 * @return void
+	 */
+	public static function flush_output(): void {
+		if (self::$output_level === null) {
+			return;
+		}
+
+		while (ob_get_level() > self::$output_level + 1) {
+			ob_end_flush();
+		}
+		$html = ob_get_level() > self::$output_level ? (string) ob_get_clean() : '';
+
+		foreach (self::$output_groups as [$event_names, $data]) {
+			$data['html'] = &$html;
+			$invoked      = [];
+			foreach ($event_names as $event_name) {
+				self::dispatch(new fusor_event($event_name, data: $data), $invoked);
+			}
+			unset($data);
+		}
+
+		self::$output_groups = [];
+		self::$output_level  = null;
+		echo $html;
+	}
+
+	/**
+	 * Dispatches before_render_{page} now and after_render_{page} once the page output is complete.
+	 *
+	 * Any html set by before_render listeners is sent before the page output.
+	 *
+	 * @param string $script_name
+	 *
+	 * @return void
+	 */
+	public static function dispatch_render_events(string $script_name): void {
+		if ($script_name === '') {
+			return;
+		}
+
+		$page = basename($script_name, '.php');
+		$html = '';
+		self::dispatch(new fusor_event("before_render_$page", data: ['html' => &$html]));
+		echo $html;
+
+		self::dispatch_on_output(["after_render_$page"]);
+	}
+
+	/**
+	 * Returns the listeners for every pattern matching the event, ordered by
+	 * priority (high to low) and then registration order.
+	 *
+	 * @param string $event_name
+	 *
+	 * @return array<string,callable> listener key => listener
+	 */
+	private static function get_matching_listeners(string $event_name): array {
+		if ($event_name === '') {
+			return [];
+		}
+
+		$matches = [];
+		foreach (self::$listeners as $pattern => $by_priority) {
+			if (!self::event_matches($pattern, $event_name)) {
+				continue;
+			}
+			foreach ($by_priority as $priority => $listeners) {
+				foreach ($listeners as $key => $listener) {
+					$matches[] = [$priority, $key, $listener];
 				}
 			}
 		}
+		usort($matches, static fn(array $a, array $b): int => $b[0] <=> $a[0]);
+
+		$result = [];
+		foreach ($matches as [, $key, $listener]) {
+			$result[$key] ??= $listener;
+		}
+
+		return $result;
+	}
+
+	private static function event_matches(string $pattern, string $event_name): bool {
+		if (fnmatch($pattern, $event_name)) {
+			return true;
+		}
+
+		if (str_contains($pattern, '/**/') && fnmatch(str_replace('/**/', '/', $pattern), $event_name)) {
+			return true;
+		}
+
+		$match_base = filter_var($_ENV['match_directory_on_wildcard'] ?? true, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
+		if (!$match_base || !str_ends_with($pattern, '/*')) {
+			return false;
+		}
+
+		$base = substr($pattern, 0, -2);
+
+		return ($event_name !== '/' ? rtrim($event_name, '/') : '/') === ($base !== '/' ? rtrim($base, '/') : '/');
 	}
 }

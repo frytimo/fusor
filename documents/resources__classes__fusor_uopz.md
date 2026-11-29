@@ -2,35 +2,32 @@
 
 ## Summary
 - Classes/Interfaces/Traits: fusor_uopz
-- Functions/Methods: 16+
+- Functions/Methods: 14
 
 ## Classes
 - fusor_uopz
 
 ## Functions and Methods
 - register_discovered_hooks
-- register_on_method_attributes
-- register_runtime_function_attributes
-- install_enter_hook
-- install_return_wrapper
+- get_handlers — Reflect each discovered handler once.
+- install_hook — Install an entry hook or a return wrapper.
+- apply_runtime_function — Add or remove a runtime function only when needed.
 - resolve_target
-- get_handler_reflections
+- build_context
 - invoke_handler
-- build_event
 - invoke_original_target
 - unset_return_wrapper
 - restore_return_wrapper
-- ensure_extension_available
-- callable_key
 - call_uopz
+- target_name
+- callable_key
 - log_once
 
 ## Key Responsibilities
 - Discover uopz-backed attributes from the Fusor registry
 - Install entry hooks and exit wrappers
-- Apply constant overrides
 - Register or remove runtime helper functions
-- Fail open and write syslog errors when uopz is missing or incomplete
+- Fail open and log errors through `fusor_logger` when uopz is missing or incomplete
 
 ## Bootstrap integration
 

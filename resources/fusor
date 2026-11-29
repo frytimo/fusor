@@ -4,13 +4,18 @@
 declare(strict_types=1);
 
 /**
+ * Fusor command line utility.
+ *
+ * Usage: fusor [-h|--help] [-v|--version] [-u|--update-cache] [-r|--rebuild-cache=target]
+ * With no options the full cache is rebuilt, the same as --update-cache.
+ */
+
+/**
  * Resolve the Fusor application directory.
  * @return string
  */
 function fusor_resolve_dir(): string {
-	$script_path = realpath($_SERVER['argv'][0] ?? __FILE__) ?: __FILE__;
-	$script_dir = dirname($script_path);
-
+	$script_dir = dirname(realpath($_SERVER['argv'][0] ?? __FILE__) ?: __FILE__);
 	$candidates = [
 		getenv('FUSOR_DIR') ?: '',
 		dirname(__DIR__),
@@ -22,12 +27,8 @@ function fusor_resolve_dir(): string {
 	];
 
 	foreach ($candidates as $candidate) {
-		$candidate = rtrim((string) $candidate, '/');
-		if ($candidate === '') {
-			continue;
-		}
-
-		if (is_file($candidate . '/bootstrap.php')) {
+		$candidate = rtrim($candidate, '/');
+		if ($candidate !== '' && is_file($candidate . '/bootstrap.php')) {
 			return $candidate;
 		}
 	}
@@ -35,398 +36,97 @@ function fusor_resolve_dir(): string {
 	throw new RuntimeException('Unable to locate Fusor directory. Set FUSOR_DIR to your Fusor install path.');
 }
 
-$fusor_dir = fusor_resolve_dir();
-require_once $fusor_dir . '/bootstrap.php';
-
-$root_require_path = PROJECT_ROOT_DIR . '/resources/require.php';
-if (is_file($root_require_path)) {
-	require_once $root_require_path;
-}
-
-if (!class_exists('command_option')) {
-	class command_option {
-		public function __construct(private array $data = []) {
-		}
-
-		public static function new(array $data): self {
-			return new self($data);
-		}
-
-		public function to_array(): array {
-			return $this->data;
-		}
-	}
-}
-
-use Frytimo\Fusor\resources\classes\fusor;
-
 /**
- * Fusor command line utility.
+ * Restart PHP-FPM so workers pick up the rebuilt cache and preloaded classes.
+ * @return void
  */
-class fusor_cli {
-
-	/**
-	 * @var array<int, array<string, mixed>>
-	 */
-	protected static array $available_command_options = [];
-
-	/**
-	 * @var array<string, mixed>
-	 */
-	protected static array $parsed_command_options = [];
-
-	/**
-	 * @var bool
-	 */
-	protected static bool $should_exit = false;
-
-	/**
-	 * Run the CLI utility.
-	 * @return int
-	 */
-	public static function run(): int {
-		self::parse_command_options();
-
-		if (self::$should_exit) {
-			return 0;
+function fusor_restart_php_fpm(): void {
+	foreach (array_unique(['php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '-fpm', 'php-fpm']) as $service) {
+		$arg = escapeshellarg($service);
+		exec("systemctl is-enabled $arg >/dev/null 2>&1 || systemctl is-active $arg >/dev/null 2>&1", $output, $known);
+		if ($known !== 0) {
+			continue;
 		}
 
-		// When no explicit cache rebuild was requested, auto-rebuild if the cache is expired.
-		if (!isset(self::$parsed_command_options['rebuild-cache'], self::$parsed_command_options['r'])) {
-			global $autoload;
-			$loader = (isset($autoload) && $autoload instanceof auto_loader) ? $autoload : new auto_loader();
-			if ($loader->is_cache_expired()) {
-				echo 'Cache expired. Rebuilding automatically.' . PHP_EOL;
-				$loader->update();
-				echo 'Auto-loader cache refreshed.' . PHP_EOL;
-			}
-		}
-
-		if (empty(self::$parsed_command_options) && !self::$should_exit) {
-			return self::update_cache();
-		}
-
-		return 0;
-	}
-
-	/**
-	 * Parse and execute command options.
-	 * @return void
-	 */
-	protected static function parse_command_options(): void {
-		self::$available_command_options = self::base_command_options();
-		self::set_command_options();
-
-		$short_options = self::get_short_options();
-		$long_options = self::get_long_options();
-		$options = getopt($short_options, $long_options);
-
-		if ($options === false) {
-			self::$parsed_command_options = [];
+		exec("systemctl restart $arg >/dev/null 2>&1", $output, $exit_code);
+		if ($exit_code === 0) {
+			echo "Restarted $service." . PHP_EOL;
 			return;
 		}
+	}
 
-		self::$parsed_command_options = $options;
+	echo 'Warning: unable to restart PHP-FPM automatically. Restart it manually to apply changes.' . PHP_EOL;
+}
 
-		foreach ($options as $option_key => $option_value) {
-			$functions = self::get_callbacks_for_option((string) $option_key);
-			foreach ($functions as $function) {
-				self::call_function((string) $function, $option_value);
-				if (self::$should_exit) {
-					return;
-				}
-			}
+/**
+ * Run the CLI.
+ * @return int
+ */
+function fusor_cli(): int {
+	$options = getopt('hvur:', ['help', 'version', 'update-cache', 'rebuild-cache:']);
+
+	if (isset($options['h']) || isset($options['help'])) {
+		$script = basename($_SERVER['argv'][0] ?? 'fusor');
+		echo "Usage: $script [options]" . PHP_EOL . 'Options:' . PHP_EOL;
+		foreach ([
+			['-h', '--help', 'Show help information'],
+			['-v', '--version', 'Show Fusor version information'],
+			['-u', '--update-cache', 'Refresh FusionPBX auto-loader cache (classes, interfaces, inheritance, attributes) and restart PHP-FPM'],
+			['-r [target]', '--rebuild-cache[=target]', 'Rebuild a specific cache map: all | classes | interfaces | inheritance | attributes | methods  (default: all), then restart PHP-FPM'],
+		] as [$short, $long, $description]) {
+			printf('%-11s %-24s %s' . PHP_EOL, $short, $long, $description);
 		}
-	}
-
-	/**
-	 * Base command options.
-	 * @return array<int, array<string, mixed>>
-	 */
-	protected static function base_command_options(): array {
-		return [
-			command_option::new([
-				'short_option' => 'h',
-				'long_option' => 'help',
-				'description' => 'Show help information',
-				'short_description' => '-h',
-				'long_description' => '--help',
-				'functions' => ['display_help_message', 'shutdown'],
-			])->to_array(),
-			command_option::new([
-				'short_option' => 'v',
-				'long_option' => 'version',
-				'description' => 'Show Fusor version information',
-				'short_description' => '-v',
-				'long_description' => '--version',
-				'functions' => ['display_version', 'shutdown'],
-			])->to_array(),
-		];
-	}
-
-	/**
-	 * Extend command options.
-	 * @return void
-	 */
-	protected static function set_command_options(): void {
-		self::append_command_option(command_option::new([
-			'short_option' => 'u',
-			'long_option' => 'update-cache',
-			'description' => 'Refresh FusionPBX auto-loader cache (classes, interfaces, inheritance, attributes) and restart PHP-FPM',
-			'short_description' => '-u',
-			'long_description' => '--update-cache',
-			'functions' => ['update_cache'],
-		]));
-
-		self::append_command_option(command_option::new([
-			'short_option' => 'r:',
-			'long_option' => 'rebuild-cache:',
-			'description' => 'Rebuild a specific cache map: all | classes | interfaces | inheritance | attributes | methods  (default: all), then restart PHP-FPM',
-			'short_description' => '-r [target]',
-			'long_description' => '--rebuild-cache[=target]',
-			'functions' => ['rebuild_cache'],
-		]));
-	}
-
-	/**
-	 * Display version.
-	 * @return void
-	 */
-	protected static function display_version(): void {
-		echo 'Fusor version ' . fusor::VERSION . PHP_EOL;
-	}
-
-	/**
-	 * Display help.
-	 * @return void
-	 */
-	protected static function display_help_message(): void {
-		$width_short = max(array_map(static function (array $option): int {
-			return strlen((string) ($option['short_description'] ?? ''));
-		}, self::$available_command_options));
-		$width_long = max(array_map(static function (array $option): int {
-			return strlen((string) ($option['long_description'] ?? ''));
-		}, self::$available_command_options));
-
-		$script = basename((string) ($_SERVER['argv'][0] ?? 'fusor'));
-		echo "Usage: $script [options]\n";
-		echo "Options:\n";
-		foreach (self::$available_command_options as $option) {
-			printf(
-				"%-{$width_short}s %-{$width_long}s %s" . PHP_EOL,
-				(string) ($option['short_description'] ?? ''),
-				(string) ($option['long_description'] ?? ''),
-				(string) ($option['description'] ?? '')
-			);
-		}
-	}
-
-	/**
-	 * Update cache.
-	 * @return int
-	 */
-	protected static function update_cache(): int {
-		global $autoload;
-
-		if (!isset($autoload) || !$autoload instanceof auto_loader) {
-			$autoload = new auto_loader();
-		}
-
-		$autoload->update();
-		echo 'Auto-loader cache refreshed.' . PHP_EOL;
-		self::restart_php_fpm();
 		return 0;
 	}
 
-	/**
-	 * Rebuild a specific cache target.
-	 *
-	 * Accepted target values (case-insensitive):
-	 *   all          – full rebuild: classes, interfaces, inheritance, and attributes (default)
-	 *   classes      – class / interface / inheritance maps only (no attribute re-scan)
-	 *   interfaces   – alias for 'classes' (interface map is derived from the same scan)
-	 *   inheritance  – alias for 'classes' (inheritance map is derived from the same scan)
-	 *   attributes   – attribute metadata only (all attribute targets)
-	 *   methods      – method attribute sub-map only
-	 *
-	 * @param string $target
-	 * @return int
-	 */
-	protected static function rebuild_cache(string $target = ''): int {
-		global $autoload;
-
-		if (!isset($autoload) || !$autoload instanceof auto_loader) {
-			$autoload = new auto_loader();
-		}
-
-		$target = strtolower(trim($target));
-		if ($target === '') {
-			$target = 'all';
-		}
-
-		switch ($target) {
-			case 'all':
-				$autoload->update();
-				echo 'Auto-loader cache fully rebuilt (classes, interfaces, inheritance, attributes).' . PHP_EOL;
-				break;
-
-			case 'classes':
-			case 'interfaces':
-			case 'inheritance':
-				$autoload->rebuild_classes_cache();
-				echo "Auto-loader class/interface/inheritance map rebuilt (attributes unchanged)." . PHP_EOL;
-				break;
-
-			case 'attributes':
-				$autoload->rebuild_attributes_cache(false);
-				echo 'Auto-loader attribute cache rebuilt (all attribute targets).' . PHP_EOL;
-				break;
-
-			case 'methods':
-				$autoload->rebuild_attributes_cache(true);
-				echo 'Auto-loader method attribute cache rebuilt.' . PHP_EOL;
-				break;
-
-			default:
-				$valid = implode(', ', ['all', 'classes', 'interfaces', 'inheritance', 'attributes', 'methods']);
-				echo "Unknown rebuild target '$target'. Valid targets: $valid" . PHP_EOL;
-				exit(1);
-		}
-
-		self::restart_php_fpm();
-
+	if (isset($options['v']) || isset($options['version'])) {
+		echo 'Fusor version ' . \Frytimo\Fusor\resources\classes\fusor::VERSION . PHP_EOL;
 		return 0;
 	}
 
-	/**
-	 * Restart PHP-FPM to apply cache/bootstrap changes immediately.
-	 * @return void
-	 */
-	protected static function restart_php_fpm(): void {
-		$versioned_service = 'php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '-fpm';
-		$service_candidates = [
-			$versioned_service,
-			'php-fpm',
-		];
-
-		$service_candidates = array_values(array_unique(array_filter($service_candidates, static function ($service): bool {
-			return is_string($service) && $service !== '';
-		})));
-
-		foreach ($service_candidates as $service_name) {
-			if (self::run_command(['systemctl', 'is-enabled', $service_name], false) !== 0
-				&& self::run_command(['systemctl', 'is-active', $service_name], false) !== 0) {
-				continue;
-			}
-
-			if (self::run_command(['systemctl', 'restart', $service_name], true) === 0) {
-				echo 'Restarted ' . $service_name . '.' . PHP_EOL;
-				return;
-			}
-		}
-
-		echo 'Warning: unable to restart PHP-FPM automatically. Restart it manually to apply changes.' . PHP_EOL;
+	global $autoload;
+	if (!isset($autoload) || !$autoload instanceof auto_loader) {
+		$autoload = new auto_loader();
 	}
 
-	/**
-	 * Execute a shell command safely without invoking a shell parser.
-	 * @param array<int, string> $args
-	 * @param bool $suppress_output
-	 * @return int Process exit code
-	 */
-	protected static function run_command(array $args, bool $suppress_output): int {
-		$cmd = [];
-		foreach ($args as $arg) {
-			$cmd[] = escapeshellarg($arg);
-		}
-
-		$command = implode(' ', $cmd);
-		if ($suppress_output) {
-			$command .= ' >/dev/null 2>&1';
-		}
-
-		$exit_code = 1;
-		exec($command, $output, $exit_code);
-		return $exit_code;
+	$target = strtolower(trim((string) ($options['r'] ?? $options['rebuild-cache'] ?? 'all')));
+	switch ($target === '' ? 'all' : $target) {
+		case 'all':
+			$autoload->update();
+			echo isset($options['r']) || isset($options['rebuild-cache'])
+				? 'Auto-loader cache fully rebuilt (classes, interfaces, inheritance, attributes).' . PHP_EOL
+				: 'Auto-loader cache refreshed.' . PHP_EOL;
+			break;
+		case 'classes':
+		case 'interfaces':
+		case 'inheritance':
+			$autoload->rebuild_classes_cache();
+			echo 'Auto-loader class/interface/inheritance map rebuilt (attributes unchanged).' . PHP_EOL;
+			break;
+		case 'attributes':
+			$autoload->rebuild_attributes_cache(false);
+			echo 'Auto-loader attribute cache rebuilt (all attribute targets).' . PHP_EOL;
+			break;
+		case 'methods':
+			$autoload->rebuild_attributes_cache(true);
+			echo 'Auto-loader method attribute cache rebuilt.' . PHP_EOL;
+			break;
+		default:
+			echo "Unknown rebuild target '$target'. Valid targets: all, classes, interfaces, inheritance, attributes, methods" . PHP_EOL;
+			return 1;
 	}
 
-	/**
-	 * Shutdown command execution chain.
-	 * @return void
-	 */
-	protected static function shutdown(): void {
-		self::$should_exit = true;
-	}
-
-	/**
-	 * Append a command option.
-	 * @param command_option $option
-	 * @return int
-	 */
-	public static function append_command_option(command_option $option): int {
-		$index = count(self::$available_command_options);
-		self::$available_command_options[$index] = $option->to_array();
-		return $index;
-	}
-
-	/**
-	 * Get short options for getopt.
-	 * @return string
-	 */
-	protected static function get_short_options(): string {
-		return implode('', array_map(static function (array $option): string {
-			return (string) ($option['short_option'] ?? '');
-		}, self::$available_command_options));
-	}
-
-	/**
-	 * Get long options for getopt.
-	 * @return array<int, string>
-	 */
-	protected static function get_long_options(): array {
-		return array_map(static function (array $option): string {
-			return (string) ($option['long_option'] ?? '');
-		}, self::$available_command_options);
-	}
-
-	/**
-	 * Get callbacks for a parsed option.
-	 * @param string $set_option
-	 * @return array<int, string>
-	 */
-	protected static function get_callbacks_for_option(string $set_option): array {
-		foreach (self::$available_command_options as $option) {
-			$short_option = rtrim((string) ($option['short_option'] ?? ''), ':');
-			$long_option = rtrim((string) ($option['long_option'] ?? ''), ':');
-			if ($short_option === $set_option || $long_option === $set_option) {
-				$functions = $option['functions'] ?? [];
-				return is_array($functions) ? array_values($functions) : [];
-			}
-		}
-
-		return [];
-	}
-
-	/**
-	 * Call a configured function.
-	 * @param string $function
-	 * @param mixed $value
-	 * @return void
-	 */
-	protected static function call_function(string $function, $value): void {
-		if (method_exists(static::class, $function)) {
-			$method = new ReflectionMethod(static::class, $function);
-			if ($method->getNumberOfParameters() > 0) {
-				static::$function((string) $value);
-			} else {
-				static::$function();
-			}
-		}
-	}
+	fusor_restart_php_fpm();
+	return 0;
 }
 
 try {
-	exit(fusor_cli::run());
+	require_once fusor_resolve_dir() . '/bootstrap.php';
+	if (is_file(PROJECT_ROOT_DIR . '/resources/require.php')) {
+		require_once PROJECT_ROOT_DIR . '/resources/require.php';
+	}
+
+	exit(fusor_cli());
 } catch (Throwable $ex) {
 	echo 'Error occurred in ' . $ex->getFile() . ' (' . $ex->getLine() . '): ' . $ex->getMessage() . PHP_EOL;
 	exit($ex->getCode() ?: 1);

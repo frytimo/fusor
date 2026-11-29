@@ -2,29 +2,25 @@
 
 ## Summary
 - Classes/Interfaces/Traits: fusor_discovery
-- Functions/Methods: 17
+- Functions/Methods: 10
 
 ## Classes
 - fusor_discovery
 
 ## Functions and Methods
-- discover_attributes
+- discover_attributes — Build the registry from the auto_loader attribute map (memoized per request).
 - get_registry
 - get_attributes
 - get_by_target_type
 - get_methods
-- load_cache
-- store_cache
-- clear_cache
-- get_source_mtime
-- get_cache_file_path
-- is_valid_cache_payload
-- is_apcu_enabled
+- clear_cache — Reset the in-request registry.
+- filter_by_name
 - normalize_entry
-- parse_arguments
-- parse_value
-- split_arguments
+- reflect_arguments — Read positional and named attribute arguments with `ReflectionAttribute::getArguments()`.
 - get_short_name
+
+## Runtime behavior note
+The registry is derived from the auto_loader attribute cache, so it has no cache of its own. Pass `force_refresh` to rebuild it.
 
 ## Source
 - ../resources/classes/fusor_discovery.php

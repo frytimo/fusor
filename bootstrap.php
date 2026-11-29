@@ -21,41 +21,14 @@ if (!defined('FUSOR_INSTALLATION_CONTEXT')) {
 
 function fusor_bootstrap_project_root_override(): string {
 	$override = trim((string) ($_ENV['FUSOR_PROJECT_ROOT'] ?? getenv('FUSOR_PROJECT_ROOT') ?: ''));
-	if ($override !== '') {
-		return rtrim($override, '/');
+	if ($override === '' && is_file(FUSOR_DIR . '/.env')) {
+		// Sections are flattened, so both PROJECT_ROOT=... and the legacy [bootstrap_paths] layout work.
+		$parsed = @parse_ini_file(FUSOR_DIR . '/.env', false, INI_SCANNER_RAW) ?: [];
+		$project_root = $parsed['PROJECT_ROOT'] ?? $parsed['project_root'] ?? '';
+		$override = is_scalar($project_root) ? trim((string) $project_root, " \n\r\t\v\x00\"'") : '';
 	}
 
-	$env_file = FUSOR_DIR . '/.env';
-	if (!is_file($env_file)) {
-		return '';
-	}
-
-	$parsed = @parse_ini_file($env_file, true, INI_SCANNER_RAW);
-	if (!is_array($parsed)) {
-		return '';
-	}
-
-	// Flat format (current): PROJECT_ROOT=/var/www/fusionpbx
-	$project_root = $parsed['PROJECT_ROOT'] ?? $parsed['project_root'] ?? null;
-
-	// Sectioned format (legacy): [bootstrap_paths] PROJECT_ROOT=...
-	if (!is_scalar($project_root)) {
-		$bootstrap_paths = $parsed['bootstrap_paths'] ?? null;
-		if (is_array($bootstrap_paths)) {
-			$project_root = $bootstrap_paths['PROJECT_ROOT'] ?? $bootstrap_paths['project_root'] ?? null;
-		}
-	}
-
-	if (!is_scalar($project_root)) {
-		return '';
-	}
-
-	$normalized = trim((string) $project_root, " \n\r\t\v\x00\"'");
-	if ($normalized === '') {
-		return '';
-	}
-
-	return rtrim($normalized, '/');
+	return rtrim($override, '/');
 }
 
 function fusor_bootstrap_default_project_root(): string {
@@ -80,17 +53,11 @@ function fusor_bootstrap_default_project_root(): string {
 
 // Declare PROJECT_ROOT_DIR using the detected installation layout or an explicit override.
 if (!defined('PROJECT_ROOT_DIR')) {
-	$project_root_override = fusor_bootstrap_project_root_override();
-	if ($project_root_override !== '') {
-		define('PROJECT_ROOT_DIR', rtrim($project_root_override, '/'));
-	} else {
-		define('PROJECT_ROOT_DIR', fusor_bootstrap_default_project_root());
-	}
+	define('PROJECT_ROOT_DIR', fusor_bootstrap_project_root_override() ?: fusor_bootstrap_default_project_root());
 }
 
 // Load Fusor bootstrap files first, then app bootstrap files project-wide.
 $fusor_bootstrap_files = glob(FUSOR_DIR . '/resources/bootstrap/*.php') ?: [];
-sort($fusor_bootstrap_files);
 
 // Fusor's own bootstrap files are loaded above, so skip any Fusor copy found under the project
 // (including a leftover app/fusor after moving Fusor out of the web root).
@@ -98,8 +65,7 @@ $project_bootstrap_files = array_filter(glob(PROJECT_ROOT_DIR . '/*/*/resources/
 	return !is_file(dirname($filename, 3) . '/resources/classes/fusor_dispatcher.php');
 });
 
-$files = array_merge($fusor_bootstrap_files, $project_bootstrap_files);
-$files = array_values(array_unique($files));
+$files = array_values(array_unique(array_merge($fusor_bootstrap_files, $project_bootstrap_files)));
 usort($files, static function (string $a, string $b): int {
 	$name_compare = strcmp(basename($a), basename($b));
 	if ($name_compare !== 0) {

@@ -3,21 +3,19 @@
 namespace Frytimo\Fusor\resources\classes;
 
 /**
- * Fusor logger for syslog and file-based logging.
+ * Single logging path for Fusor.
  *
- * Logs are written to syslog and optionally to a file path
- * defined in the Fusor .env configuration.
+ * Messages go to syslog (ident 'FusionPBX Fusor', facility LOG_USER) and, when
+ * FUSOR_LOG_FILE or the .env log_file setting is a path, are appended to that file.
  */
 class fusor_logger {
 	private const SYSLOG_IDENT = 'FusionPBX Fusor';
-	private const SYSLOG_FACILITY = LOG_USER;
 
-	private static bool $syslog_opened = false;
-	private static ?string $log_file = null;
 	private static bool $initialized = false;
+	private static ?string $log_file = null;
 
 	/**
-	 * Initialize the logger with configuration from .env.
+	 * Open syslog and resolve the optional log file once per process.
 	 *
 	 * @return void
 	 */
@@ -27,129 +25,48 @@ class fusor_logger {
 		}
 
 		self::$initialized = true;
-
-		// Load log file path from environment
-		self::$log_file = self::get_log_file_path();
-
-		// Open syslog connection
-		if (!self::$syslog_opened) {
-			openlog(self::SYSLOG_IDENT, LOG_NDELAY | LOG_PID, self::SYSLOG_FACILITY);
-			self::$syslog_opened = true;
-		}
+		$path = trim((string) (getenv('FUSOR_LOG_FILE') ?: ($_ENV['log_file'] ?? '')));
+		self::$log_file = ($path === '' || $path === '/dev/null') ? null : $path;
+		openlog(self::SYSLOG_IDENT, LOG_NDELAY | LOG_PID, LOG_USER);
 	}
 
-	/**
-	 * Get the configured log file path from .env or defaults.
-	 *
-	 * @return string|null
-	 */
-	private static function get_log_file_path(): ?string {
-		// Try environment variable first (uppercase with underscore)
-		$path = getenv('FUSOR_LOG_FILE');
-		if ($path !== false && trim($path) !== '') {
-			$path = trim($path);
-			if ($path !== '/dev/null') {
-				return $path;
-			}
-			return null;
-		}
-
-		// Try $_ENV array from .env parsing (section.key format)
-		if (isset($_ENV['log_file']) && is_string($_ENV['log_file'])) {
-			$path = trim($_ENV['log_file']);
-			if ($path !== '' && $path !== '/dev/null') {
-				return $path;
-			}
-		}
-
-		return null;
+	public static function debug(string $message): void {
+		self::log(LOG_DEBUG, $message);
 	}
 
-	/**
-	 * Log an info-level message.
-	 *
-	 * @param string $message
-	 *
-	 * @return void
-	 */
 	public static function info(string $message): void {
 		self::log(LOG_INFO, $message);
 	}
 
-	/**
-	 * Log a warning-level message.
-	 *
-	 * @param string $message
-	 *
-	 * @return void
-	 */
+	public static function notice(string $message): void {
+		self::log(LOG_NOTICE, $message);
+	}
+
 	public static function warning(string $message): void {
 		self::log(LOG_WARNING, $message);
 	}
 
-	/**
-	 * Log an error-level message.
-	 *
-	 * @param string $message
-	 *
-	 * @return void
-	 */
 	public static function error(string $message): void {
 		self::log(LOG_ERR, $message);
 	}
 
 	/**
-	 * Log a message at the specified priority level.
+	 * Log a message at the given syslog priority.
 	 *
 	 * @param int    $priority
 	 * @param string $message
 	 *
 	 * @return void
 	 */
-	private static function log(int $priority, string $message): void {
+	public static function log(int $priority, string $message): void {
 		self::initialize();
+		syslog($priority, '[fusor] ' . $message);
 
-		// Write to syslog
-		if (self::$syslog_opened) {
-			syslog($priority, '[fusor] ' . $message);
+		if (self::$log_file === null) {
+			return;
 		}
 
-		// Write to file if configured
-		if (self::$log_file !== null) {
-			self::write_log_file($priority, $message);
-		}
-	}
-
-	/**
-	 * Write log entry to file.
-	 *
-	 * @param int    $priority
-	 * @param string $message
-	 *
-	 * @return void
-	 */
-	private static function write_log_file(int $priority, string $message): void {
-		$priority_name = self::get_priority_name($priority);
-		$timestamp = date('Y-m-d H:i:s');
-		$pid = getmypid() ?: 'unknown';
-		$log_line = "[{$timestamp}] [{$priority_name}] [pid {$pid}] {$message}" . PHP_EOL;
-
-		$handle = @fopen(self::$log_file, 'a');
-		if (is_resource($handle)) {
-			@fwrite($handle, $log_line);
-			@fclose($handle);
-		}
-	}
-
-	/**
-	 * Get the priority level name.
-	 *
-	 * @param int $priority
-	 *
-	 * @return string
-	 */
-	private static function get_priority_name(int $priority): string {
-		return match ($priority) {
+		$name = match ($priority) {
 			LOG_EMERG => 'EMERG',
 			LOG_ALERT => 'ALERT',
 			LOG_CRIT => 'CRIT',
@@ -160,17 +77,19 @@ class fusor_logger {
 			LOG_DEBUG => 'DEBUG',
 			default => 'UNKNOWN',
 		};
+		$line = '[' . date('Y-m-d H:i:s') . "] [{$name}] [pid " . (getmypid() ?: 'unknown') . "] {$message}" . PHP_EOL;
+		@file_put_contents(self::$log_file, $line, FILE_APPEND | LOCK_EX);
 	}
 
 	/**
-	 * Close syslog connection.
+	 * Close the syslog connection.
 	 *
 	 * @return void
 	 */
 	public static function close(): void {
-		if (self::$syslog_opened) {
+		if (self::$initialized) {
 			closelog();
-			self::$syslog_opened = false;
+			self::$initialized = false;
 		}
 	}
 }
